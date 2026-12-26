@@ -1,4 +1,22 @@
-ForeverFlip 1.8.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.9.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+
+NEU IN 1.9 (BETA)
+-----------------
+- Easy-Modus ist Standard. AH öffnen, der Suchlauf startet von selbst.
+- Auto pausieren/fortsetzen; Optionen für Budget, Rendite, Stufe,
+  Suffixliste (Komma-getrennt), bevorzugte Zusätze und Intervall.
+- Experte zeigt die zusätzlichen Register und Marktwechsel.
+- Briefkasten öffnen: pro Klick den nächsten eindeutig erkannten
+  Gegenstand oder Erlös abholen. Wieder im AH wird ein eindeutig
+  abgeholtes Stück automatisch zum Verkauf geprüft.
+- Verkaufen oben oder /ff verkaufen: alte Käufe ohne neuen Scan.
+  Der gespeicherte Zielpreis bleibt exakt erhalten, auch wenn Konkurrenz
+  billiger ist. Die Warnung soll bei der Entscheidung helfen.
+  Ältere Käufe ohne Auftrag, aber mit gespeichertem Zielpreis und einem
+  eindeutigen Beutelstück lassen sich ausdrücklich neu zuordnen.
+- Kein Kauf, keine Postabholung, keine Auktion ohne Spielerklick.
+- Bestehende SavedVariables im WTF-Ordner nicht löschen.
+
 ==============================================================
 
 Grüne Ausrüstung mit Zusatz sowie grüne Zauberstäbe. Der rote Knopf unten

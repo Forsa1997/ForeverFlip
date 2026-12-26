@@ -28,13 +28,14 @@ local fmt=F.coins
 local perpage=6
 local win,head,view,status,market,run,foot,details,explain,limits,primary,skip,empty,subline
 local rows={}
-local sellButton
+local sellButton, modeButton, settingsButton, controls, pageControls
+local settingsPanel, settingsOpen, autoPrepared
 local audience
 local form,openForm,logButton,formData,costButton,exportButton,export,showExport,exportMarket
 local tab="deals"
 local function review() return tab~="deals" end
 function F.showDeals()
-  tab="deals" F.page=1 F.selected=nil F.resetSales()
+  tab="deals" F.page=1 F.selected=nil F.resetSales() autoPrepared={}
 end
 local function sellView()
   if F.busy() or F.mail or formData or exportMarket then return end
@@ -49,6 +50,29 @@ local function changeTab(nextTab)
   if F.busy() or F.mail then return end
   if nextTab=="deals" and F.salesOnly then F.salesOnly=false F.deferSell=true F.forgetPost() end
   tab=nextTab F.selected=nil F.page=1 F.draw()
+end
+-- Only read-only scans and price checks start on their own. Never call
+-- F.press or a protected gold/mail action without a separate user click.
+function F.autoStep(now)
+  if not F.cfg.autoScan or F.autoPaused or not F.open or F.mail or F.running or F.busy()
+    or review() or formData or exportMarket or settingsOpen or not win:IsShown() or InCombatLockdown()
+    or now<(F.autoStartAt or 0) then return end
+  local _,a=F.offer(tab)
+  if a.kind=="prepare" and a.o.guid and not (autoPrepared and autoPrepared[a.id]) then
+    autoPrepared=autoPrepared or {}
+    autoPrepared[a.id]=true
+    -- Exact GUID already established by a confirmed mail pickup. Manual
+    -- pickup still requires the player to confirm the bag association.
+    F.start(a.id,a.o)
+  elseif a.kind=="scan" and not F.salesOnly and now>=(F.nextAutoAt or 0) then
+    F.gear()
+  elseif a.kind=="refresh" and F.cfg.easy and now>=(F.nextAutoRefreshAt or 0)
+    and (not primary.IsMouseOver or not primary:IsMouseOver()) then
+    -- A quote expires after 25 seconds. Refresh the selected deal lazily
+    -- and let the existing confirmation token protect against changes.
+    F.nextAutoRefreshAt=now+30
+    if now>=(F.nextAutoAt or 0) then F.gear() else F.start(a.id) end
+  end
 end
 local function valid(r)
   return r and r.deal and not r.stale and not r.pending and GetServerTime()-r.item.seen<=300
@@ -95,6 +119,10 @@ local function tooltip(b)
           if v.dpsRef then GameTooltip:AddLine(("Ähnliche Zauberstäbe: %.1f DPS im Median"):format(v.dpsRef),1,0.85,0.5) end
           if v.soldCount and v.soldCount>0 then
             GameTooltip:AddLine(("%d/%d eigene Flips binnen 48 h im Plus"):format(v.quick,v.soldCount),1,1,1)
+          end
+          local p,daily=F.opportunity(v,d)
+          if (v.soldCount or 0)+(v.waiting or 0)>0 then
+            GameTooltip:AddLine(("Lernschätzung: %d%% schnell im Plus · %s/Tag"):format(math.floor(p*100+0.5),fmt(daily)),0.65,0.90,0.82)
           end
           if v.waiting and v.waiting>0 then
             GameTooltip:AddLine(("Seit mindestens 48 h offen: %d ähnliche Käufe"):format(v.waiting),1,0.6,0.4)
@@ -175,7 +203,7 @@ end
 local headers={
   deals={"Gegenstand","Stufe","Kauf","Ziel","Gewinn*","ROI","Hinweis"},
   stats={"Gegenstand","Flips","Im Plus","Ø Dauer","Gewinn","ROI","Offen"},
-  ledger={"Gegenstand","Stk.","Gebunden","Ø Kauf","Realisiert","","Status"}
+  ledger={"Gegenstand","Stk.","Gebunden","Ø Kauf","Realisiert","Ziel","Status"}
 }
 local function cells(id)
   local r=F.results[id]
@@ -190,7 +218,7 @@ local function cells(id)
     local o=F.market.orders[id]
     local phase=o and (o.state=="listed" and "Im AH" or (o.guid and "Beutel" or "Post")) or (p.qty>0 and "Offen" or "Fertig")
     return {F.name(id),p.qty,fmt(p.cost),fmt(p.qty>0 and math.ceil(p.cost/p.qty) or nil),
-      tint(p.earned>=0 and teal or red,fmt(p.earned)),"",phase}
+      tint(p.earned>=0 and teal or red,fmt(p.earned)),fmt(o and o.target or F.savedTarget(id)),phase}
   end
   local d=r.deal
   local badge=not valid(r) and tint(red,"Prüfen") or (r.ref and tint(teal,"Verlauf") or tint(gold,"Vorläufig"))
@@ -213,6 +241,16 @@ function F.draw()
   if formData and (F.running or F.busy() or F.market~=formData.market or not win:IsShown()) then
     form:Hide() formData=nil
   end
+  local easy=F.cfg.easy and not review()
+  if easy then F.page=1 end
+  for _,control in ipairs(controls or {}) do control:SetShown(not easy and not F.mail) end
+  for _,control in ipairs(pageControls or {}) do control:SetShown(not easy and not F.mail) end
+  modeButton:SetText(F.cfg.easy and "Experte" or "Easy-Modus")
+  modeButton:SetShown(not F.mail)
+  settingsButton:SetShown(not F.mail)
+  sellButton:SetShown(F.open and not F.mail)
+  settingsButton:SetEnabled(not F.busy())
+  market:SetShown(not easy and not F.mail)
   local selling=F.salesOnly and not review() and not F.mail and F.open
   local data=(F.mail or selling) and {} or listData()
   local pages=math.max(1,math.ceil(#data/perpage))
@@ -293,22 +331,30 @@ function F.draw()
     elseif r.item.model=="Attribut" or r.item.model=="Identisch" then
       if not F.risk(pick,GetServerTime()) then b="Wenige Vergleiche  ·  "..b end
     end
-  elseif action.kind=="prepare" then b="Im Beutel · Preis und Kaution für 8 Stunden prüfen."
-  elseif action.kind=="pickup" then b="Gekauft für "..fmt(action.o.cost).."   ·   Danach zum Auktionshaus."
+  elseif action.kind=="prepare" or action.kind=="recover" then b="Im Beutel · ursprünglicher Planpreis "..fmt(action.o.target).." · Verkauf prüfen."
+  elseif action.kind=="pickup" then b="Gekauft für "..fmt(action.o.cost).." · Ziel "..fmt(action.o.target).." · "..(action.remaining or 1).." passende Briefe"
   elseif action.kind=="expired" then b="Abgelaufen · Gegenstand abholen und die verlorene Kaution buchen."
   elseif action.kind=="collect" then b="Eingang "..fmt(action.money).." inkl. erstatteter Kaution. Bei Eingang automatisch buchen."
   elseif action.kind=="wait" and F.running and not F.busy() then
     a=F.status b=selling and "Preis und Kaution werden geprüft." or "Der Scan löst keine Käufe aus."
   end
   if selling and action.kind=="wait" and not F.running and not F.busy() then a="Verkauf · "..F.marketName end
+  if F.cfg.easy and r and r.deal and (action.kind=="buy" or action.kind=="refresh") then
+    local v=r.item
+    if (v.soldCount or 0)+(v.waiting or 0)>0 then
+      local p,daily=F.opportunity(v,r.deal)
+      b=(F.risk(pick,GetServerTime()) and "Vorsicht · " or "").."Ziel "..fmt(r.deal.target).." · erwartet +"..fmt(r.deal.net)..
+        (" · Lernen %d%% schnell im Plus · %s/Tag"):format(math.floor(p*100+0.5),fmt(daily))
+    end
+  end
   if action.hint then b=action.hint end
   local showFit=(action.kind=="buy" or action.kind=="refresh") and r and r.item
   audience:SetText(showFit and F.fitLabel(r.item) or "")
   details:SetText(a or "") explain:SetText(b or "")
   primary:SetText(text)
-  primary:SetEnabled(not not (enabled and not formData and not exportMarket))
+  primary:SetEnabled(not not (enabled and not formData and not exportMarket and not settingsOpen))
   primary.action=action.kind
-  local sale=action.kind=="post" or action.kind=="prepare"
+  local sale=action.kind=="post" or action.kind=="prepare" or action.kind=="recover"
   primary.saleID=sale and action.id or nil
   sellButton:SetEnabled(F.open and not F.mail and not F.busy() and not formData and not exportMarket or false)
   if selling or (#data==0 and (sale or action.kind=="confirm")) then
@@ -325,19 +371,23 @@ function F.draw()
   end
   skip:SetShown(not review() and not F.mail and not F.busy() and (not F.running or F.streaming) and (sale or (r and r.deal)) and true or false)
   skip:SetText(sale and "Später" or "Überspringen")
-  run:SetShown(not review() and not F.mail and not F.busy())
-  run:SetText(F.running and "Stopp" or "Neuer Scan")
+  run:SetShown(not review() and not F.mail and not F.busy() and F.open)
+  if easy and F.cfg.autoScan then
+    run:SetText(F.autoPaused and "Auto fortsetzen" or "Auto pausieren")
+  else run:SetText(F.running and "Stopp" or "Neuer Scan") end
   local pos=pick and F.market.ledger[pick]
   local correction=tab=="ledger" and pos and pos.qty>0 and not F.busy() and not F.mail
   logButton:SetShown(correction or false) costButton:SetShown(correction or false)
   exportButton:SetShown(tab=="stats")
   if selling then
-    subline:SetText("„Später“ überspringt ein Stück. „Verkaufen“ prüft alle erneut. „Neuer Scan“ sucht Einkäufe.")
+    subline:SetText("„Später“ überspringt ein Stück. „Verkaufen“ prüft alle erneut.")
   elseif shopping then
     local _,_,_,reserve=F.funds()
     subline:SetText(("%d gekauft für %s   ·   Kautionsreserve %s   ·   %d weitere Treffer"):format(F.purchased,fmt(F.spent),fmt(reserve),#data))
   else
-    subline:SetText(tint(dim,"* Nach Gebühr, Preisabschlag und einer verlorenen Kaution. Jeder Klick bestätigt nur die angezeigte Aktion."))
+    local auto=F.cfg.autoScan and (F.autoPaused and "Auto pausiert" or "Auto-Suche aktiv") or "Manuelle Suche"
+    if F.mail then auto="Nur eindeutige eigene Post" end
+    subline:SetText(tint(dim,auto.." · Gewinn nach Gebühr und einer verlorenen Kaution."))
   end
   subline:SetShown(not review())
 end
@@ -357,25 +407,37 @@ function F.build()
     F.cancelWarning()
     if form then form:Hide() formData=nil end
     if export then export:Hide() exportMarket=nil end
+    if settingsPanel then settingsPanel:Hide() settingsOpen=nil end
     if F.running then F.stop("Scan gestoppt.") end
   end)
   table.insert(UISpecialFrames,"ForeverFlipWindow")
   view=CreateFrame("Frame",nil,win)
   view:SetSize(744,500) view:SetPoint("TOPLEFT",0,-25)
   view:SetFrameLevel(win:GetFrameLevel()+5)
-  button(view,69,6,104,"Handel",function() changeTab("deals") end)
-  button(view,178,6,118,"Handelsbuch",function() changeTab("ledger") end)
-  button(view,301,6,115,"Auswertung",function() changeTab("stats") end)
-  sellButton=button(view,423,6,166,"Verkaufen",sellView)
-  market=button(view,597,6,128,"Fraktion",F.switch)
+  modeButton=button(view,69,6,96,"Experte",function()
+    F.cfg.easy=not F.cfg.easy
+    if F.cfg.easy then changeTab("deals") end
+    F.draw()
+  end)
+  controls={
+    button(view,169,6,78,"Handel",function() changeTab("deals") end),
+    button(view,251,6,102,"Handelsbuch",function() changeTab("ledger") end),
+    button(view,357,6,96,"Auswertung",function() changeTab("stats") end)}
+  sellButton=button(view,457,6,90,"Verkaufen",sellView)
+  market=button(view,551,6,86,"Fraktion",F.switch)
+  settingsButton=button(view,641,6,88,"Optionen",function()
+    if F.busy() then return end
+    if F.running then F.stop("Scan pausiert · Optionen") end
+    F.openSettings()
+  end)
   limits=label(view,23,42,695,"GameFontHighlightSmall")
   status=label(view,23,68,493,"GameFontNormal")
   foot=label(view,502,68,143,"GameFontHighlightSmall","RIGHT")
   local function turn(n)
     F.page=math.max(1,(F.page or 1)+n) F.selected=nil F.draw()
   end
-  button(view,658,61,30,"<",function() turn(-1) end)
-  button(view,696,61,30,">",function() turn(1) end)
+  pageControls={button(view,658,61,30,"<",function() turn(-1) end),
+    button(view,696,61,30,">",function() turn(1) end)}
   view:EnableMouseWheel(true)
   view:SetScript("OnMouseWheel",function(_,d) turn(d>0 and -1 or 1) end)
   local xs={45,213,260,353,446,543,609,705}
@@ -419,14 +481,20 @@ function F.build()
     if primary.action=="buy" then F.yieldForBuy() end
   end)
   skip=button(view,24,447,147,"Überspringen",function()
-    if primary.action=="post" or primary.action=="prepare" then F.later(primary.saleID) F.draw() return
+    if primary.action=="post" or primary.action=="prepare" or primary.action=="recover" then F.later(primary.saleID) F.draw() return
     elseif F.results[F.selected] then F.results[F.selected].dismissed=true end
     F.selected=nil
     if F.purchased>0 then F.continueBuys() end
     F.draw()
   end)
   run=button(view,574,447,145,"Neuer Scan",function()
-    if F.running then F.stop("Scan beendet.") else F.deferSell=true F.forgetPost() F.gear() end
+    if F.cfg.easy and not review() and F.cfg.autoScan then
+      F.autoPaused=not F.autoPaused
+      if F.autoPaused and F.running then F.stop("Auto-Suche pausiert.") end
+      if not F.autoPaused then F.nextAutoAt=GetTime() end
+      F.draw()
+    elseif F.running then F.autoPaused=true F.stop("Scan beendet.")
+    else F.deferSell=true F.forgetPost() F.gear() end
   end)
   subline=label(view,33,480,675,"GameFontHighlightSmall","CENTER")
   logButton=button(view,24,447,147,"Verkauf buchen",function() openForm(F.selected,true) end)
@@ -529,6 +597,88 @@ function F.build()
   button(export,20,460,100,"Zurück",function() showExport(page-1) end)
   button(export,128,460,100,"Weiter",function() showExport(page+1) end)
   button(export,600,460,124,"Schließen",dismiss)
+  -- Compact settings sheet; update atomically only on valid input.
+  settingsPanel=CreateFrame("Frame",nil,win)
+  settingsPanel:SetAllPoints() settingsPanel:SetFrameLevel(win:GetFrameLevel()+25)
+  settingsPanel:EnableMouse(true) settingsPanel:Hide()
+  rect(settingsPanel,0,0,744,514,0.07,0.05,0.025,0.98)
+  label(settingsPanel,28,30,685,"GameFontNormalLarge"):SetText("ForeverFlip · Optionen")
+  local fields={
+    {"capital","Handelskapital (Gold)",10000},
+    {"budget","Max. Einkauf (Gold)",20000},
+    {"profit","Mindestgewinn (Silber)",100},
+    {"roi","Mindestrendite (%)",1},
+    {"fromLevel","Min. benötigte Stufe",1},
+    {"toLevel","Max. benötigte Stufe",1},
+    {"suffix","Suffixe, durch Komma getrennt"},
+    {"rescanSeconds","Scanintervall (Sekunden)",1}}
+  for i,spec in ipairs(fields) do
+    local x=28+((i-1)%2)*355
+    local y=70+math.floor((i-1)/2)*75
+    label(settingsPanel,x,y,330,"GameFontHighlightSmall"):SetText(spec[2])
+    rect(settingsPanel,x,y+19,325,31,0.05,0.09,0.10)
+    local box=CreateFrame("EditBox",nil,settingsPanel)
+    box:SetSize(315,28) box:SetPoint("TOPLEFT",x+5,-y-20)
+    box:SetAutoFocus(false) box:SetFontObject(GameFontHighlight)
+    spec.box=box
+  end
+  local selectedAuto,selectedPreferred=false,false
+  local autoButton=button(settingsPanel,28,377,238,"Auto-Suche: an",function()
+    selectedAuto=not selectedAuto
+    settingsPanel.autoButton:SetText(selectedAuto and "Auto-Suche: an" or "Auto-Suche: aus")
+  end)
+  settingsPanel.autoButton=autoButton
+  local preferredButton=button(settingsPanel,282,377,250,"Bevorzugte Zusätze: an",function()
+    selectedPreferred=not selectedPreferred
+    settingsPanel.preferredButton:SetText(selectedPreferred and "Bevorzugte Zusätze: an" or "Bevorzugte Zusätze: aus")
+  end)
+  settingsPanel.preferredButton=preferredButton
+  local note=label(settingsPanel,28,421,690,"GameFontHighlightSmall")
+  local function dismissSettings() settingsOpen=nil settingsPanel:Hide() F.draw() end
+  F.openSettings=function()
+    if not F.ready or F.busy() or F.mail then return end
+    if F.running then F.stop("Scan pausiert · Optionen") end
+    selectedAuto=not not F.cfg.autoScan selectedPreferred=not not F.cfg.preferredOnly
+    preferredButton:SetText(selectedPreferred and "Bevorzugte Zusätze: an" or "Bevorzugte Zusätze: aus")
+    autoButton:SetText(selectedAuto and "Auto-Suche: an" or "Auto-Suche: aus")
+    for _,spec in ipairs(fields) do
+      local value=F.cfg[spec[1]]
+      if value==nil then value=spec[1]=="fromLevel" and 0 or spec[1]=="toLevel" and 60 or "" end
+      if spec[3] then value=value/spec[3] end
+      spec.box:SetText(tostring(value))
+    end
+    note:SetText("Käufe, Post und Auktionen bleiben einzelne bestätigte Aktionen.")
+    settingsOpen=true settingsPanel:Show() win:Show() F.draw()
+  end
+  button(settingsPanel,452,460,120,"Abbrechen",dismissSettings)
+  button(settingsPanel,584,460,135,"Speichern",function()
+    if F.busy() then return end
+    local values={}
+    for _,spec in ipairs(fields) do
+      local raw=spec.box:GetText():match("^%s*(.-)%s*$")
+      local key,m=spec[1],spec[3]
+      if m then
+        local n=raw:match("^%d+[.,]?%d*$") and tonumber((raw:gsub(",",".")))
+        if not n or n>10000000 or (m==1 and n~=math.floor(n)) then
+          note:SetText("Ungültiges Feld: "..spec[2]); return
+        end
+        values[key]=math.floor(n*m+0.5)
+      else
+        if #raw>120 or raw:find("|",1,true) then note:SetText("Ungültiger Suffixfilter."); return end
+        values[key]=raw~="" and raw:lower() or false
+      end
+    end
+    if values.capital<1 or values.budget<2 or values.fromLevel>values.toLevel or values.toLevel>60
+      or values.rescanSeconds<60 or values.rescanSeconds>900 then
+      note:SetText("Kapital/Limit > 0, Stufe 0–60, Scanintervall 60–900 Sekunden."); return
+    end
+    for _,spec in ipairs(fields) do F.cfg[spec[1]]=values[spec[1]] or nil end
+    F.cfg.autoScan=selectedAuto F.cfg.preferredOnly=selectedPreferred
+    F.results={} F.selected=nil F.page=1 F.clearBuys() F.forgetPost()
+    F.autoPaused=false F.nextAutoAt=GetTime()+0.8 F.autoStartAt=F.nextAutoAt
+    F.status="Optionen gespeichert."
+    dismissSettings()
+  end,true)
   win:Hide()
 end
 
@@ -548,6 +698,13 @@ SlashCmdList.FOREVERFLIP=function(msg)
     win:SetShown(not win:IsShown()) F.draw()
   elseif F.busy() then F.say("Eine Aktion läuft bereits.")
   elseif cmd=="verkaufen" then sellView()
+  elseif cmd=="optionen" then F.openSettings()
+  elseif cmd=="auto" then
+    if rest~="an" and rest~="aus" then F.say("/ff auto an oder /ff auto aus") return end
+    F.cfg.autoScan=rest=="an" F.autoPaused=false F.nextAutoAt=GetTime()+0.8 F.autoStartAt=F.nextAutoAt
+    if not F.cfg.autoScan and F.running then F.stop("Auto-Suche ausgeschaltet.") end
+    F.draw()
+  elseif cmd=="easy" or cmd=="experte" then F.cfg.easy=cmd=="easy" if F.cfg.easy then changeTab("deals") end F.draw()
   elseif cmd=="scan" or cmd=="gear" or cmd=="gruen" then
     win:Show() F.showDeals() F.deferSell=true F.forgetPost() F.gear()
   elseif cmd=="suffix" or cmd=="stufe" then
@@ -559,7 +716,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
         F.cfg.fromLevel,F.cfg.toLevel=tonumber(a),tonumber(b)
       else F.say("/ff stufe 35 45 oder /ff stufe alle") return end
     else
-      if #rest>40 or rest:find("|",1,true) then F.say("Bitte nur den Namenszusatz als Text eingeben.") return end
+      if #rest>120 or rest:find("|",1,true) then F.say("Bitte nur den Namenszusatz als Text eingeben.") return end
       F.cfg.suffix=rest~="" and rest~="alle" and rest:lower() or nil
     end
     if F.greens then F.clearBuys() F.results={} F.selected=nil F.page=1 end
@@ -594,7 +751,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
     local gain,err=F.record(F.market,id,q,total,cmd=="verkauf")
     F.say(err or "Manuell gebucht.") F.draw()
   else
-    F.say("/ff · /ff scan · /ff verkaufen · /ff buch · /ff lernen · /ff export · /ff undo")
+    F.say("/ff · /ff scan · /ff verkaufen · /ff buch · /ff lernen · /ff export · /ff undo · /ff optionen · /ff auto an/aus · /ff easy · /ff experte")
     F.say("/ff suffix Schattenzorn · /ff stufe 35 45 · Filter mit alle zurücksetzen")
     F.say("/ff kapital 100 · /ff budget 5 (Gold pro Stück) · /ff gewinn 20 · /ff roi 15 · /ff diagnose")
   end

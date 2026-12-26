@@ -118,8 +118,22 @@ local function ordinaryPrice(scan,v)
 end
 local function matches(v)
   local f=F.cfg.suffix
-  return (not f or v.suffix:lower():find(f,1,true))
-    and v.req>=(F.cfg.fromLevel or 0) and v.req<=(F.cfg.toLevel or 60)
+  local match=not f
+  if f then
+    for part in f:gmatch("[^,;]+") do
+      local term=part:match("^%s*(.-)%s*$")
+      if term~="" and v.suffix:lower():find(term,1,true) then match=true break end
+    end
+  end
+  return match and v.req>=(F.cfg.fromLevel or 0) and v.req<=(F.cfg.toLevel or 60)
+end
+local function desirable(v)
+  if not F.cfg.preferredOnly or F.cfg.suffix then return true end
+  if v.wand then return true end
+  -- Good known profiles are a starting prior, not a closed blacklist.
+  -- A group with observed profitable quick sales may earn its way in.
+  if (v.soldCount or 0)>=3 and (v.quick or 0)*3>=v.soldCount*2 then return true end
+  return v.profile~=nil and (v.fit or 0)>0 and (not v.seed or v.seed>1)
 end
 local function compare(scan,v,now)
   local byID,count,lowest,damage={},0,nil,{}
@@ -145,7 +159,7 @@ local function compare(scan,v,now)
   end
   v.peers=count
   v.normal=ordinaryPrice(scan,v)
-  v.soldMedian,v.soldCount,v.quick,v.waiting=F.greenReference(v,now)
+  v.soldMedian,v.soldCount,v.quick,v.waiting,v.medianDuration,v.medianProfit=F.greenReference(v,now)
   v.fast=v.soldCount>=3 and v.quick*3>=v.soldCount*2
   v.slow=v.waiting>0 or (v.soldCount>=3 and v.quick*3<v.soldCount)
   F.classFit(v)
@@ -170,6 +184,12 @@ local function compare(scan,v,now)
       return nil,"probe"
     else return nil,"noRef" end
   end
+  -- Lower planned asking prices for observed slow-moving groups, but
+  -- retain the configured minimum margin as the purchase gate.
+  local probability,_,confidence=F.opportunity(v)
+  confidence=math.min(((v.soldCount or 0)+(v.waiting or 0))/8,1)
+  local adjustment=floor(math.max(0,0.5-probability)*20*confidence)
+  v.discount=math.max(60,(v.discount or 85)-adjustment)
   return proposal(v,v.price,v.anchor,scan.free)
 end
 function F.special(v,d)
@@ -198,7 +218,8 @@ function F.shortlist(scan,checkpoint)
     elseif v.price>F.cfg.budget/2 then z.over=z.over+1
     else
       local d,why=compare(scan,v,now)
-      if d then
+      if not desirable(v) then z.filters=z.filters+1
+      elseif d then
         F.results[id]={item=v,deal=d,time=v.seen,pending=true,low=v.price}
         list[#list+1]=id
       elseif why=="probe" then probes[#probes+1]=id

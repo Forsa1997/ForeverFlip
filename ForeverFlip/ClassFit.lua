@@ -115,6 +115,13 @@ function F.fitLabel(v)
 end
 -- The same ordering is used before the 30-query limit and in the UI.
 function F.priority(v,d,now)
-  return (v.fit or 0)+(F.special(v,d) and 2 or 0)+(v.soldMedian and 2 or 0)
+  local p,daily,confidence=F.opportunity(v,d)
+  local learned=0
+  if daily and confidence>0 then
+    -- Rank by conservative gold/day relative to tied-up capital.
+    -- Bounded influence preserves safe prior ranking with sparse data.
+    learned=math.max(-6,math.min(6,(p-0.5)*8+daily/math.max(1,d.cost)*6))*confidence
+  end
+  return (v.fit or 0)+(F.special(v,d) and 2 or 0)+(v.soldMedian and 2 or 0)+learned
     -(F.risk(v.id,now) and 10 or 0)
 end

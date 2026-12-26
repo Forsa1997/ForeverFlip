@@ -35,7 +35,7 @@ function F.record(market,id,units,total,isSale,quote)
   local log=market.journal or {}
   local e={id=id,kind=kind,at=GetServerTime(),qty=units,amount=total,
     oldQty=p.qty,oldCost=p.cost,oldEarned=p.earned,created=not old,
-    name=F.name(id),version="1.8.0",cut=F.cut}
+    name=F.name(id),version="1.9.0",cut=F.cut}
   local gain=0
   if kind=="buy" then
     if quote then
@@ -179,12 +179,14 @@ end
 function F.greenReference(v,now)
   if cachedMarket~=F.market then rebuild(F.market) end
   local t=greenSales[v.group] or {}
-  local values,quick={},0
+  local values,quick,durations,profits={},0,{},{}
   for i=#t,1,-1 do
     local c=t[i]
     if c.finish<=now and now-c.finish<=60*86400 and math.abs(c.level-v.level)<=4
       and math.abs(c.req-v.req)<=4 then
       values[#values+1]=max(0,c.spent+c.net)
+      durations[#durations+1]=max(1,c.duration)
+      profits[#profits+1]=c.net
       if c.net>0 and c.duration<=48*3600 then quick=quick+1 end
       if #values==20 then break end
     end
@@ -196,7 +198,27 @@ function F.greenReference(v,now)
       waiting=waiting+1
     end
   end
-  return #values>=3 and values[math.ceil(#values/2)] or nil,#values,quick,waiting
+  table.sort(durations) table.sort(profits)
+  local n=#values
+  return n>=3 and values[math.ceil(n/2)] or nil,n,quick,waiting,
+    durations[math.ceil(n/2)],profits[math.ceil(n/2)]
+end
+-- Prior of two successes and two failures prevents a single lucky/unlucky
+-- trade from dominating. Only confirmed profitable 48h flips count as
+-- successes; an unsold item is counted only after 48h, never as a sale.
+function F.opportunity(v,d)
+  local n,waiting=v.soldCount or 0,v.waiting or 0
+  local quick=min(n,v.quick or 0)
+  local p=(quick+2)/(n+waiting+4)
+  if not d then return p,nil,nil end
+  local horizon=48*3600
+  local median=v.medianDuration or horizon
+  local confidence=min((n+waiting)/8,1)
+  local seconds=max(4*3600,min(7*86400,horizon*(1-confidence)+median*confidence))
+  -- A failed attempt loses a deposit, not the whole purchase price.
+  -- This is a conservative ranking signal, not a promised cash flow.
+  local expected=p*d.net-(1-p)*d.dep
+  return p,floor(expected*86400/seconds),confidence
 end
 function F.duration(seconds)
   if not seconds then return "-" end

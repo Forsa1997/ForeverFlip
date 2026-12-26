@@ -87,6 +87,7 @@ local function selectMarket(neutral)
 end
 local function stop(msg)
   if job and job.diag then
+    F.nextAutoAt=GetTime()+(F.cfg.rescanSeconds or 120)
     job.diag.finished=GetTime()
     -- Never publish partial estimates after a cancelled batch.
     for id,r in pairs(F.results) do if r.pending then F.results[id]=nil end end
@@ -163,6 +164,7 @@ function F.gear()
   if job then stop("Scan gestoppt.") return end
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
   F.salesOnly=false F.forgetPost()
+  F.nextAutoAt=GetTime()+(F.cfg.rescanSeconds or 120)
   F.results={} F.selected=nil F.page=1
   F.clearBuys()
   nextTick=0 nextPaint=0
@@ -346,7 +348,10 @@ frame:SetScript("OnUpdate",function()
     local ok,err=pcall(pump,now)
     if not ok then stop("AH-Fehler · siehe Chat") F.say(tostring(err))
     elseif job then paint(now) end
-  elseif F.window:IsShown() then F.draw() end
+  elseif F.window:IsShown() then
+    F.draw()
+    if F.autoStep then F.autoStep(now) end
+  end
 end)
 local events={"ADDON_LOADED","PLAYER_LOGIN","AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED",
   "ITEM_SEARCH_RESULTS_UPDATED","ITEM_SEARCH_RESULTS_ADDED","AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
@@ -358,7 +363,7 @@ frame:SetScript("OnEvent",function(_,ev,arg)
   if ev=="ADDON_LOADED" and arg==addon then
     ForeverFlipDB=ForeverFlipDB or {markets={},cfg={}}
     local db=ForeverFlipDB
-    for k,v in pairs(F.defaults) do if not db.cfg[k] then db.cfg[k]=v end end
+    for k,v in pairs(F.defaults) do if db.cfg[k]==nil then db.cfg[k]=v end end
     -- 1.3 enforced 35 even when the saved setting was 15.
     -- Keep custom limits, migrate the previously advertised default.
     if not db.roi14 then
@@ -374,13 +379,14 @@ frame:SetScript("OnEvent",function(_,ev,arg)
   elseif not F.ready then return
   elseif ev=="AUCTION_HOUSE_SHOW" then
     F.open=true
+    F.autoPaused=false F.nextAutoAt=GetTime()+0.8 F.autoStartAt=F.nextAutoAt F.nextAutoRefreshAt=0
     selectMarket(guessNeutral())
     F.showDeals()
     stop("Auktionshaus geöffnet.")
     F.window:Show()
     F.draw()
   elseif ev=="AUCTION_HOUSE_CLOSED" then
-    F.open=false F.closeTrade()
+    F.open=false F.autoPaused=true F.closeTrade()
     stop("Auktionshaus geschlossen.")
     F.window:Hide()
   elseif F.tradeEvent(ev,arg) then return

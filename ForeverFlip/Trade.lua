@@ -88,6 +88,30 @@ local function bagItem(o,index,beforePickup)
   if o.state~="listed" and o.guid and o.guid~=guid then return nil,"Andere Stückkennung" end
   return found,guid,where
 end
+-- Recover pre-1.8 ledger entries only when the exact original planned
+-- price is still present in the journal. Never infer a price from a scan.
+function F.savedTarget(id)
+  local p=F.market.ledger[id]
+  if not p or p.qty~=1 then return end
+  for i=#(F.market.journal or {}),1,-1 do
+    local e=F.market.journal[i]
+    if e.id==id and e.kind~="fee" then
+      if e.kind=="buy" and e.qty==1 and e.oldQty==0 and e.afterQty==1
+        and e.target and type(e.target)=="number" and e.target>=100 and e.target==math.floor(e.target)
+        and e.amount==p.cost then return e.target,e end
+      return
+    end
+  end
+end
+local function recoverOrder(id)
+  if type(id)~="string" then return end
+  local target,e=F.savedTarget(id)
+  local item,level,suffix=id:match("^(%d+):(%d+):(%-?%d+)$")
+  if not target or not item or not e.name or e.name==id or not owner() then return end
+  local k={itemID=tonumber(item),itemLevel=tonumber(level),itemSuffix=tonumber(suffix),battlePetSpeciesID=0}
+  return {id=id,key=k,name=e.name,checkName=k.itemSuffix==0,owner=owner(),cost=e.amount,
+    target=target,state="delivery",estimate=e.deposit or 0,recovered=true}
+end
 local postponed={}
 function F.resetSales()
   postponed={} F.salesOnly=false F.deferSell=false post=nil offered=nil
@@ -118,7 +142,7 @@ local function inspect(all)
       local loc,guid,where=bagItem(o,index)
       if postponed[id] then msg="Zurückgestellt · oben Verkaufen wählen"
       elseif loc then
-        msg=o.guid and "Im Beutel · Preis prüfen" or "Im Beutel · Zuordnung bestätigen"
+        msg=(o.guid and "Im Beutel · Planpreis " or "Zuordnung bestätigen · Planpreis ")..F.money(o.target)
         if not first then first,firstGuid,firstSlot=o,guid,where end
         if not all then return first,firstGuid,firstSlot end
       else msg=guid end
@@ -126,14 +150,28 @@ local function inspect(all)
     else msg="Unbekannter Auftragsstatus" end
     add(o,msg)
   end
-  if all or not reason then
-    for id,p in pairs(F.market.ledger) do
-      if p.qty>0 and not F.market.orders[id] then
-        local msg=F.name(id).." · Buchung ohne Verkaufsauftrag"
-        reason=reason or msg
-        if all then lines[#lines+1]=msg end
-      end
+  local legacy={}
+  for id,p in pairs(F.market.ledger) do
+    if p.qty>0 and not F.market.orders[id] then legacy[#legacy+1]=id end
+  end
+  table.sort(legacy,function(a,b) return tostring(a)<tostring(b) end)
+  for _,id in ipairs(legacy) do
+    local o=recoverOrder(id)
+    local msg
+    if o then
+      index=index or bags()
+      local loc,guid,where=bagItem(o,index)
+      if postponed[id] then msg="Zurückgestellt"
+      elseif loc then
+        msg="Alter Kauf · Planpreis "..F.money(o.target).." · Zuordnung bestätigen"
+        if not first then first,firstGuid,firstSlot=o,guid,where end
+        if not all then return first,firstGuid,firstSlot end
+      else msg="Alter Kauf · "..tostring(guid) end
+    else
+      msg="Buchung ohne eindeutigen Planpreis · nicht automatisch einstellbar"
     end
+    reason=reason or (F.name(id).." · "..msg)
+    if all then lines[#lines+1]=F.name(id).." · "..msg end
   end
   if not first and not reason then
     for name,m in pairs(ForeverFlipDB.markets) do
@@ -190,23 +228,27 @@ local function postQuote(o)
   if not AH.IsSellItemValid(loc,false) or (AH.GetAvailablePostCount(loc) or 0)<1 then return nil,"Verkauf aktuell gesperrt." end
   if not AH.HasFullItemSearchResults(o.key) then return nil,"Vergleich unvollständig." end
   local price=o.target
+  local competitor
   local tick=AH.SupportsCopperValues and not AH.SupportsCopperValues() and 100 or 1
+  if type(price)~="number" or price<100 or price%tick~=0 then return nil,"Alter Planpreis fehlt oder ist nicht exakt einstellbar." end
   for i=1,AH.GetNumItemSearchResults(o.key) do
     local r=AH.GetItemSearchResultInfo(o.key,i)
     if not r or not r.itemKey or F.keyID(r.itemKey)~=o.id or r.containsOwnerItem or r.containsAccountItem then
       return nil,"Eigene oder unklare Auktion. Im AH prüfen."
     end
-    if r.buyoutAmount and r.buyoutAmount>0 then price=math.min(price,r.buyoutAmount-tick) end
+    if r.buyoutAmount and r.buyoutAmount>0 then competitor=math.min(competitor or math.huge,r.buyoutAmount) end
   end
   local dep=AH.CalculateItemDeposit(loc,2,1)
   if not dep or dep<0 or dep>GetMoney() then return nil,"Kaution nicht verfügbar." end
   local s=F.stats(o.id)
   local losses=s and s.open and s.open.fees or 0
   local net=math.floor(price*(100-F.cut)/100)-o.cost-dep-losses
-  if price<100 or net<F.cfg.profit or net*100<o.cost*F.cfg.roi then
-    return nil,"Preis zu niedrig · erwartet "..F.money(net).." · „Später“ für das nächste Stück"
-  end
-  return {kind="post",o=o,id=o.id,name=o.name,price=price,dep=dep,net=net,guid=guid,where=where,loc=loc,at=clock()}
+  local warning
+  if competitor and competitor<price then warning="Konkurrenz "..F.money(competitor).." günstiger"
+  elseif net<F.cfg.profit or net*100<o.cost*F.cfg.roi then warning="Unter aktuellem Gewinnlimit" end
+  return {kind="post",o=o,id=o.id,name=o.name,price=price,dep=dep,net=net,guid=guid,
+    where=where,loc=loc,at=clock(),warning=warning,competitor=competitor}
+
 end
 function F.preparePost(o)
   local msg
@@ -244,13 +286,15 @@ local function inbox()
       end
     end
   end
+  local uniqueHits={}
   for _,a in ipairs(hits) do
     local unique=true
     for _,b in ipairs(hits) do
       if a~=b and (a.id==b.id or a.index==b.index) then unique=false break end
     end
-    if unique then return a end
+    if unique then uniqueHits[#uniqueHits+1]=a end
   end
+  return uniqueHits[1],#uniqueHits
 end
 local function matchingAuction(r)
   local v=r.item
@@ -279,7 +323,9 @@ local function action(tab)
     end
   end
   if F.mail then
-    return inbox() or {kind="wait",msg="Keine eindeutige Flip-Post",hint="Bei Bedarf direkt im Briefkasten abholen."}
+    local a,n=inbox()
+    if a then a.remaining=n return a end
+    return {kind="wait",msg="Keine eindeutige Flip-Post",hint="Bei Bedarf direkt im Briefkasten abholen."}
   end
   if not F.open then return {kind="wait",msg="Auktionshaus öffnen"} end
   if tab~="deals" then return {kind="back",msg="Zum Handel"} end
@@ -287,11 +333,14 @@ local function action(tab)
   local o,guid,where,reason
   if not F.running and not F.deferSell then o,guid,where,reason=inspect() end
   if o then
-    return {kind="prepare",o=o,id=o.id,guid=guid,where=where,name=o.name,
-      msg=o.guid and "Verkauf prüfen" or "Beutelstück zuordnen und prüfen",
-      hint=not o.guid and "Nur bestätigen, wenn dies dein manuell abgeholtes Stück ist." or nil}
+    return {kind=o.recovered and "recover" or "prepare",o=o,id=o.id,guid=guid,where=where,name=o.name,target=o.target,
+      msg=o.recovered and "Alten Kauf zuordnen" or o.guid and "Verkauf prüfen" or "Beutelstück zuordnen und prüfen",
+      hint=not o.guid and ("Planpreis "..F.money(o.target).." · Nur bestätigen, wenn dies dein gekauftes Stück ist.") or nil}
   end
   if F.salesOnly then
+    if F.cfg.easy then
+      return {kind="scan",msg="Zur Deal-Suche",hint=reason or "Kein Stück verkaufsbereit"}
+    end
     return {kind="wait",msg="Kein Stück verkaufsbereit",hint=reason or "Kein offener Kauf · Handelsbuch und Markt prüfen"}
   end
   local r=F.results[F.selected]
@@ -306,7 +355,7 @@ local function action(tab)
 end
 local function token(a)
   local t={a.kind,F.marketName,a.id or "",a.name or "",a.price or 0,a.target or 0,a.auction or 0,
-    a.dep or 0,a.guid or "",a.where or "",a.index or 0,a.money or 0,a.subject or "",a.link or ""}
+    a.dep or 0,a.guid or "",a.where or "",a.index or 0,a.money or 0,a.subject or "",a.link or "",a.competitor or 0,a.warning or ""}
   return table.concat(t,"/")
 end
 local function resolve(tab)
@@ -323,7 +372,7 @@ function F.offer(tab)
   if a.kind=="buy" then label="1 × kaufen für "..money(a.price)
   elseif a.kind=="post" or a.kind=="confirm" then
     label=(a.kind=="confirm" and "Bestätigen · " or "8 h einstellen · ")..money(a.price)
-    a.hint="Kaution "..money(a.dep).."   ·   Erwartet +"..money(a.net)
+    a.hint="Plan "..money(a.o.target).." · Kaution "..money(a.dep).." · Erwartet "..money(a.net)..(a.warning and " · "..a.warning or "")
   elseif a.kind=="pickup" then label="Gegenstand abholen"
   elseif a.kind=="expired" then label="Zurücknehmen · Verlust "..money(a.dep)
   elseif a.kind=="collect" then label="Erlös abholen · netto "..money(a.price) end
@@ -345,6 +394,13 @@ local function execute(tab)
   elseif a.kind=="back" then F.showDeals()
   elseif a.kind=="scan" then F.gear()
   elseif a.kind=="refresh" then F.start(a.id)
+  elseif a.kind=="recover" then
+    -- User confirms that this exact, unique bag item is the old purchase.
+    -- Do not synthesize a trade or change its cost/target.
+    if F.market.orders[a.id] then return end
+    a.o.guid=a.guid a.o.recovered=nil
+    F.market.orders[a.id]=a.o
+    post=nil F.start(a.id,a.o)
   elseif a.kind=="prepare" then a.o.guid=a.guid post=nil F.start(a.id,a.o)
   elseif a.kind=="buy" then
     F.yieldForBuy()
@@ -397,7 +453,7 @@ function F.press(tab)
 end
 function F.tradeEvent(ev,arg)
   if ev=="MAIL_SHOW" then
-    F.mail=true F.results={} F.showDeals() F.status="Briefkasten · nur eigene Flips"
+    F.autoPaused=true F.mail=true F.results={} F.showDeals() F.status="Briefkasten · nur eigene Flips"
     F.window:Show() F.draw() return true
   elseif ev=="MAIL_CLOSED" then
     F.mail=false offered=nil F.window:Hide() return true

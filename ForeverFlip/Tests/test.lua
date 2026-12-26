@@ -122,6 +122,9 @@ local function tick(dt) now=now+(dt or 1.1) frames[1].scripts.OnUpdate() end
 local cmd=SlashCmdList.FOREVERFLIP
 fire("ADDON_LOADED","ForeverFlip") fire("PLAYER_LOGIN")
 eq(F.cfg.capital,1000000) eq(F.cfg.budget,100000) eq(F.funds(),1000000)
+eq(F.cfg.easy,true) eq(F.cfg.autoScan,true) eq(F.cfg.rescanSeconds,120)
+eq(F.cfg.preferredOnly,true)
+F.cfg.easy=false F.cfg.autoScan=false F.cfg.preferredOnly=false
 if arg and arg[1]=="benchmark" then
 -- Simulate paginated responses with a stable latency and a fixed frame clock.
 local n,pageSize,latency=6000,100,0.12
@@ -333,14 +336,15 @@ press("buy") eq(buys,2)
 tick(15) eq(F.primary.action,"reset") check(not F.held(gid))
 press("reset") eq(F.primary.action,"scan") eq(buys,2)
 -- Manual collection requires a separate binding check. Never post another
--- item after a slot swap, never post below the agreed margin.
+-- item after a slot swap; preserve the saved sale price despite a cheaper competitor.
 F.record(m,gid,1,20000,false)
 m.orders[gid]=o o.guid=nil o.state="delivery"
 inventory={{k=key,quality=2,stackCount=1,itemID=1,guid="manual"}}
 items[1]={{itemKey=key,auctionID=903,buyoutAmount=21000,quantity=1}}
 press("prepare") tick() fire("ITEM_SEARCH_RESULTS_UPDATED",key)
-eq(o.guid,"manual") eq(F.primary.action,"prepare") eq(posts,2)
-items[1]={}
+eq(o.guid,"manual") eq(F.primary.action,"post") eq(posts,2)
+local _,oldQuote=F.offer("deals") eq(oldQuote.price,o.target) check(oldQuote.warning:find("Konkurrenz"))
+F.forgetPost() F.draw() items[1]={}
 press("prepare") tick() fire("ITEM_SEARCH_RESULTS_UPDATED",key)
 inventory[2]={k=key,quality=2,stackCount=1,itemID=1,guid="other"}
 press("post") eq(posts,2)
@@ -427,6 +431,11 @@ local one=row(201,112,10100)
 local two=row(201,113,12000)
 local s,l=model({target,one,two})
 eq(l[1],tID)
+F.cfg.suffix="affe, schattenzorn" s,l=model({target,one,two}) eq(l[1],tID)
+F.cfg.suffix="affe, frostzorn" s,l=model({target,one,two}) eq(#l,0)
+F.cfg.suffix=nil F.cfg.preferredOnly=true
+s,l=model({target,one,two}) eq(l[1],tID)
+F.cfg.preferredOnly=false
 local example=s.byID[tID]
 eq(example.model,"Faktor") eq(example.factor,3) eq(example.basis,10100)
 eq(example.anchor,30300) eq(example.peers,0)
@@ -888,6 +897,122 @@ do
   fire("AUCTION_HOUSE_CLOSED")
   AH.PostItem=send
   ForeverFlipDB.markets[F.marketName]=original F.market=original
+end
+
+
+-- New end-to-end Easy-mode regression: automation may query only, not
+-- purchase, take mail, or list a single item without a user click.
+do
+  local original=ForeverFlipDB.markets[F.marketName]
+  local bank={ledger={},orders={},history={},names={},journal={}}
+  ForeverFlipDB.markets[F.marketName]=bank F.market=bank
+  local sendBrowse,sendBid,sendPost,takeItem,takeMoney=AH.SendBrowseQuery,AH.PlaceBid,AH.PostItem,TakeInboxItem,TakeInboxMoney
+  local browseCount,bidCount,postCount,mailCount,postedPrice=0,0,0,0,nil
+  AH.SendBrowseQuery=function(q) browseCount=browseCount+1 sendBrowse(q) end
+  AH.PlaceBid=function() bidCount=bidCount+1 end
+  AH.PostItem=function(_,_,_,_,price) postCount=postCount+1 postedPrice=price return false end
+  TakeInboxItem=function() mailCount=mailCount+1 end
+  TakeInboxMoney=function() mailCount=mailCount+1 end
+  inventory={} mails={} browse={} ready=true full=true combat=false cash=1200000
+  F.cfg.capital=1000000 F.cfg.budget=100000 F.cfg.profit=2000 F.cfg.roi=15
+  F.cfg.fromLevel=nil F.cfg.toLevel=nil F.cfg.suffix=nil
+  F.cfg.easy=true F.cfg.autoScan=true F.cfg.rescanSeconds=60 F.cfg.preferredOnly=true
+  tick(62) fire("AUCTION_HOUSE_SHOW")
+  check(not F.running) tick(1.2) check(F.running,"automatic scan when AH opens")
+  tick(1.2) eq(browseCount,1)
+  click("Auto pausieren") check(not F.running)
+  tick(75) eq(browseCount,1) check(not F.running)
+  click("Auto fortsetzen") tick(1.2) check(F.running)
+  tick(1.2) eq(browseCount,2)
+  -- Complete empty browse, including fallback wide query, then wait for
+  -- the next cadence rather than immediately restart.
+  fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick(1.2) eq(browseCount,3)
+  fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick(1.2) tick(1.2) check(not F.running)
+  tick(20) check(not F.running) eq(browseCount,3)
+  tick(61) check(F.running)
+  click("Auto pausieren") check(not F.running)
+  -- More options can be changed without commands; invalid settings are
+  -- rejected atomically and switching mode does not delete history.
+  click("Optionen") local start=#edits-7
+  edits[start+7]:SetText("10") click("Speichern") eq(F.cfg.rescanSeconds,60)
+  edits[start+7]:SetText("90") edits[start+6]:SetText("Schattenzorn, Affe")
+  click("Speichern") eq(F.cfg.rescanSeconds,90) eq(F.cfg.suffix,"schattenzorn, affe")
+  click("Experte") eq(F.cfg.easy,false) click("Easy-Modus") eq(F.cfg.easy,true)
+  fire("AUCTION_HOUSE_CLOSED")
+  eq(bidCount,0) eq(postCount,0) eq(mailCount,0)
+  -- Earmarked purchases show the next unambiguous letter. After pickup
+  -- the same tracked GUID is preflighted at the exact planned price.
+  local function order(n,known)
+    local k=AH.MakeItemKey(n,43,701)
+    local id=F.keyID(k)
+    local o={key=k,id=id,name="Probe"..n.." des Bären",state="delivery",cost=20000,target=51000,owner=buyer}
+    F.record(bank,id,1,o.cost,false) bank.orders[id]=o
+    local guid="bag"..n
+    local x={k=k,guid=guid,quality=2,stackCount=1,itemID=n,
+      hyperlink="|Hitem:"..n..":0:0:0:0:0:701:0|h["..o.name.."]|h"}
+    if known then o.guid=guid end
+    items[n]={}
+    return o,x
+  end
+  local a,x=order(9101,false)
+  local b,y=order(9102,false)
+  mails={{kind="buyer",link=x.hyperlink,price=20000},{kind="buyer",link=y.hyperlink,price=20000}}
+  fire("MAIL_SHOW") local _,act=F.offer("deals") eq(act.kind,"pickup") eq(act.remaining,2)
+  tick(3) eq(mailCount,0) press("pickup") eq(mailCount,1)
+  inventory={x} mails={mails[2]} fire("BAG_UPDATE_DELAYED") eq(a.guid,x.guid)
+  local _,nextMail=F.offer("deals") eq(nextMail.kind,"pickup") eq(nextMail.remaining,1)
+  tick(2) eq(mailCount,1)
+  fire("MAIL_CLOSED") fire("AUCTION_HOUSE_SHOW")
+  tick(1.2) check(F.running,"known pickup automatically preflighted")
+  tick(1.2) fire("ITEM_SEARCH_RESULTS_UPDATED",a.key)
+  tick(1.2) eq(F.primary.action,"post") eq(postCount,0)
+  local _,quote=F.offer("deals") eq(quote.price,a.target)
+  press("post") eq(postCount,1) inventory={} fire("AUCTION_HOUSE_AUCTION_CREATED",99101)
+  eq(a.state,"listed")
+  -- A manually picked-up unidentified GUID cannot be auto-posted or
+  -- even silently associated: user needs a separate assignment click.
+  inventory={y} tick(3) eq(F.primary.action,"prepare") eq(b.guid,nil)
+  check(not F.running) eq(postCount,1) eq(bidCount,0)
+  -- A pre-existing buy journal without an order is recoverable only
+  -- from its recorded target, and only after explicit bag association.
+  local c,z=order(9103,false)
+  bank.orders[c.id]=nil bank.ledger[c.id]=nil
+  table.remove(bank.journal)
+  bank.names[c.id]=c.name
+  F.record(bank,c.id,1,20000,false,{target=43700,planQty=1,planCost=20000,forecast=20000,deposit=300})
+  eq(F.savedTarget(c.id),43700)
+  inventory={z}
+  items[9103]={{itemKey=c.key,auctionID=199123,quantity=1,buyoutAmount=21000}}
+  F.cfg.roi=500
+  tick(2) eq(F.primary.action,"recover") check(not F.running) eq(bank.orders[c.id],nil)
+  eq(postCount,1)
+  press("recover") check(bank.orders[c.id]) eq(bank.orders[c.id].target,43700)
+  tick(1.2) fire("ITEM_SEARCH_RESULTS_UPDATED",c.key)
+  tick(1.2) eq(F.primary.action,"post")
+  local _,legacyQuote=F.offer("deals")
+  eq(legacyQuote.price,43700) check(legacyQuote.warning:find("Konkurrenz"))
+  eq(postCount,1)
+  press("post") eq(postCount,2) eq(postedPrice,43700)
+  inventory={} fire("AUCTION_HOUSE_AUCTION_CREATED",99103)
+  -- No recorded sale target: never invent one or create a recovery order.
+  local d,w=order(9104,false) bank.orders[d.id]=nil inventory={w}
+  tick(2) eq(F.savedTarget(d.id),nil) eq(bank.orders[d.id],nil)
+  check(F.primary.action~="recover") eq(postCount,2)
+  fire("AUCTION_HOUSE_CLOSED")
+  AH.SendBrowseQuery,AH.PlaceBid,AH.PostItem,TakeInboxItem,TakeInboxMoney=sendBrowse,sendBid,sendPost,takeItem,takeMoney
+  ForeverFlipDB.markets[F.marketName]=original F.market=original
+end
+-- Market learning is conservative without data, rises with several
+-- fast sales and penalizes overdue or loss-making stock.
+do
+  local d={cost=20000,net=15000,dep=300}
+  local p0,day0,c0=F.opportunity({},d)
+  eq(p0,0.5) eq(c0,0)
+  local win,dayWin=F.opportunity({soldCount=8,quick=8,medianDuration=21600},d)
+  local loss,dayLoss=F.opportunity({soldCount=8,quick=1,waiting=3,medianDuration=172800},d)
+  check(win>p0 and loss<p0) check(dayWin>day0 and dayLoss<day0)
+  local lone=F.opportunity({soldCount=1,quick=1},d)
+  check(lone<win and lone>p0)
 end
 
 print("PASS",checks,"checks")

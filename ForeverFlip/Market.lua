@@ -1,7 +1,7 @@
 local _, F = ...
 local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 
-F.defaults = {capital=1000000, budget=100000, profit=2000, roi=15, quantity=40}
+F.defaults = {capital=1000000, budget=100000, profit=2000, roi=15, quantity=40,easy=true,autoScan=true,rescanSeconds=120,preferredOnly=true}
 F.expiry = 120
 function F.money(c)
   if not c then return "-" end

@@ -1,8 +1,20 @@
 # ForeverFlip
 
-**Beta 1.8.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
+**Beta 1.9.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
+
+## Neu in 1.9: Easy-Modus und vollständiger Flip-Ablauf
+
+1. **Auktionshaus öffnen:** Die Suche startet automatisch (standardmäßig alle 120 Sekunden, sofern kein Kauf oder Verkauf auf eine Bestätigung wartet). Geprüfte Treffer erscheinen während des Scans. Ein klarer Button zeigt den nächsten Kauf inklusive Kosten, Ziel und Gewinn.
+2. **Kaufen:** Pro Klick genau einen überprüften Deal. Der Filter bevorzugt bekannte sinnvolle Namenszusätze und Zauberstäbe. Eigenes Handelsjournal und historische Preisbeobachtungen beeinflussen Preisabschlag und Rangfolge; der Lernwert schätzt anhand bestätigter Verkäufe, verlorener Kautionen, Dauer und überfälligem Bestand den Gewinn pro Tag. Angebotspreise allein gelten nicht als Verkäufe.
+3. **Briefkasten öffnen:** Nur eindeutig passende eigene Auktionspost wird vorgeschlagen. Ein Klick holt den nächsten Gegenstand oder Erlös ab. Die Zahl der passenden Briefe und der vorgesehene Preis sind sichtbar.
+4. **Wieder ins AH:** Die eindeutig zugeordneten abgeholten Stücke haben Vorrang. Ihre Verkaufsprüfung startet automatisch; der rote Button bietet den **ursprünglich gespeicherten Zielpreis** an, auch bei billigeren Konkurrenzangeboten. Eine Warnung informiert über Konkurrenz oder geringe Marge. Nichts wird ohne Klick eingestellt.
+5. **Ältere Käufe:** „Verkaufen“ prüft den Bestand ohne neuen Marktscan. Bei einer alten Buchung ohne Auftrag, aber mit eindeutig gespeichertem Zielpreis und genau einem passenden Beutelstück, kann „Alten Kauf zuordnen“ den Auftrag wiederherstellen. Der ursprüngliche Einkauf und Zielpreis bleiben unverändert. Ohne gespeicherten Preis oder bei mehrdeutigen Items gibt es keine automatische Zuordnung oder Preis-Erfindung.
+
+Unter **Optionen** stehen Kapital, Einkaufslimit, Mindestgewinn, Rendite, Stufenbereich, mehrere Komma-getrennte Suffixe, bevorzugte Suffixe und Scanintervall (60–900 Sekunden) zur Verfügung. Mit **Experte** erscheinen zusätzlich Handelsbuch, Auswertung und Marktwechsel. Die Auto-Suche kann für den aktuellen AH-Besuch pausiert oder dauerhaft in den Optionen deaktiviert werden.
+
+Käufe, jede Postabholung und jede Auktion sind weiterhin ausdrückliche einzelne Aktionen des Spielers. Die automatische Suche prüft nur Preise und respektiert die vorhandenen AH-Anfragelimits. Nicht parallel andere AH-Abfragen auslösen; dafür die Suche pausieren. Die Prognosen garantieren keinen Verkauf.
 
 ## Installation
 
@@ -16,10 +28,10 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 Öffne nach dem Abholen mit demselben Charakter den passenden Markt. Für einen bestätigten Kauf im Beutel erscheint die Verkaufsprüfung direkt am roten Knopf. **Verkaufen** oben oder `/ff verkaufen` öffnet die Beutelübersicht auch nach einem Scan. Dafür ist kein neuer Marktscan nötig. Der Wechsel beendet eine laufende Suche.
 
 1. Bei manueller Abholung den Namen und Zusatz kontrollieren und nur das eigene Stück zuordnen.
-2. Preis und Kaution prüfen lassen. Erst **8 h einstellen** erteilt den Auftrag. Eine Warnung kann einen weiteren Klick erfordern.
+2. Preis und Kaution prüfen lassen. Der gespeicherte Planpreis bleibt unverändert. Erst **8 h einstellen** erteilt den Auftrag. Eine Warnung des Spiels kann einen weiteren Klick erfordern.
 3. Nach der AH-Bestätigung folgt das nächste Stück. **Später** überspringt nur ein Item. **Verkaufen** holt zurückgestellte Stücke wieder in die Auswahl.
 
-Bei fehlender Zuordnung zeigt `/ff diagnose` den Status je Kauf, auch ohne Scan. Verkäufe erfordern einen gespeicherten Auftrag. Bei fehlender Kaufbestätigung, bloßer Buchung im Handelsbuch oder mehreren identischen Stücken bitte im normalen AH prüfen. Ein Klick auf **Verkauf buchen** im Handelsbuch dient nur der Abrechnung eines bereits erfolgten Verkaufs.
+Bei fehlender Zuordnung zeigt `/ff diagnose` den Status je Kauf, auch ohne Scan. Verkäufe erfordern einen gespeicherten Auftrag. Bei fehlender Kaufbestätigung oder mehreren identischen Stücken bitte im normalen AH prüfen. Ein älterer Journal-Kauf mit eindeutig gespeichertem Zielpreis kann ausdrücklich einem eindeutigen Beutelstück zugeordnet werden. Ein Klick auf **Verkauf buchen** im Handelsbuch dient nur der Abrechnung eines bereits erfolgten Verkaufs.
 
 ## Schneller zum ersten Kauf
 
@@ -77,4 +89,4 @@ Eindeutig bestätigte Käufe und abgeholte Erlöse werden im Handelsbuch erfasst
 
 ## Entwicklung
 
-Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Der Befehl `lua5.1 ForeverFlip/Tests/test.lua benchmark` simuliert 6.000 Einträge, 100 pro Seite, bei 60 Bildern pro Sekunde und 120 ms Antwortzeit je Anfrage. Der Test misst die simulierte Wartezeit. Im Spiel hängen die Zeiten von Marktgröße, Cache, Framerate und Serverauslastung ab. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.
+Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Der Befehl `lua5.1 ForeverFlip/Tests/test.lua benchmark` simuliert 6.000 Einträge, 100 pro Seite, bei 60 Bildern pro Sekunde und 120 ms Antwortzeit je Anfrage. Der Test misst die simulierte Wartezeit. Im Spiel hängen die Zeiten von Marktgröße, Cache, Framerate und Serverauslastung ab. Version 1.9 besteht 7.346 simulierte Prüfungen einschließlich Altbestandsverkauf zum ursprünglichen Zielpreis, automatischer Suche, Optionen und expliziter Einzelbestätigung. Der Benchmark umfasst weiterhin 6.000 Angebote. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.
