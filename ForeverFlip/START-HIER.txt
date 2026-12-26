@@ -1,4 +1,11 @@
-ForeverFlip 1.9.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.9.1   |   WoW: Forever 1.60.1   |   Deutsche Beta
+
+HOTFIX 1.9.1
+- Normale manuelle Postabholung wird anhand eindeutiger Auktionsrechnung
+  und neuem Beutelstück erkannt. Kein Addon-Klick zum Abholen erforderlich.
+- Bereits abgeholte Stücke: AH > Verkaufen > bei Bedarf Beutelstück
+  zuordnen und prüfen. Der gespeicherte Zielpreis bleibt erhalten.
+- Unklare Stückzuordnungen werden nicht automatisch ausgeführt.
 
 NEU IN 1.9 (BETA)
 -----------------

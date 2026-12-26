@@ -1,6 +1,7 @@
 local _,F=...
 local AH=C_AuctionHouse
 local pending,post,blocked,offered,readyAt,lastClick
+local manualMail,reconcileManual
 local function clock() return GetTime() end
 local function say(msg) F.status=msg F.say(msg) end
 local function owner() return UnitGUID("player") end
@@ -59,16 +60,23 @@ local function variant(o,x,loc)
   if not sameName then return false,tag end
   if wanted~=0 and (suffix==wanted or linked==wanted) then return true,tag end
   if wanted==0 and o.checkName and suffix==0 and (not linked or linked==0) then return true,tag end
+  -- Forever may return itemSuffix=0 and put the bonus in a different
+  -- link field. A complete matching name and base ID (with no contrary
+  -- AH key/level) gives a manual confirmation candidate, not an automatic
+  -- identity. The mailbox observer can establish that identity separately.
+  if wanted~=0 and suffix==0 and (not linked or linked==0) and sameName then
+    return true,tag,true,link
+  end
   return nil,tag
 end
 local function bagItem(o,index,beforePickup)
   index=index or bags()
   if not index then return nil,"Beuteldaten nicht verfügbar" end
-  local found,guid,where,why,unclear
+  local found,guid,where,why,unclear,weak,actualLink
   for _,entry in ipairs(index[o.key.itemID] or {}) do
     local x=entry.x
     local loc=ItemLocation:CreateFromBagAndSlot(entry.bag,entry.slot)
-    local matches,tag=variant(o,x,loc)
+    local matches,tag,fallback,link=variant(o,x,loc)
     if beforePickup and matches~=false then return true end
     if matches then
       if found then return nil,"Mehrere identische Stücke im Beutel" end
@@ -79,6 +87,8 @@ local function bagItem(o,index,beforePickup)
       if quality~=2 or x.stackCount~=1 then return nil,"Kein einzelnes grünes Stück" end
       found=loc guid=C_Item.GetItemGUID(loc)
       where=entry.bag..":"..entry.slot
+      weak=fallback
+      actualLink=link or x.hyperlink or (C_Item.GetItemLink and C_Item.GetItemLink(loc))
     elseif matches==nil then unclear="Variante unklar · Beutel "..tag
     else why="Andere Variante · Beutel "..tag end
   end
@@ -86,7 +96,7 @@ local function bagItem(o,index,beforePickup)
   if not found then return nil,why or "Nicht im Beutel · Post prüfen" end
   if not guid or guid=="" then return nil,"Stückkennung wird geladen" end
   if o.state~="listed" and o.guid and o.guid~=guid then return nil,"Andere Stückkennung" end
-  return found,guid,where
+  return found,guid,where,weak,actualLink
 end
 -- Recover pre-1.8 ledger entries only when the exact original planned
 -- price is still present in the journal. Never infer a price from a scan.
@@ -208,6 +218,7 @@ local function finishPickup(a)
   say("Im Beutel · im AH den Verkauf prüfen.")
 end
 function F.expirePending()
+  if reconcileManual then pcall(reconcileManual) end
   if pending and (pending.kind=="pickup" or pending.kind=="expired") and clock()>=(pending.retryAt or 0) then
     pending.retryAt=clock()+0.25
     pcall(finishPickup,pending)
@@ -272,6 +283,7 @@ local function inbox()
               (((kind=="buyer" or kind=="winner") and (bid==o.cost or buy==o.cost))
                or (not kind and AUCTION_WON_MAIL_SUBJECT and subject==AUCTION_WON_MAIL_SUBJECT:format(o.name))) then
               a.kind="pickup" a.link=link
+              a.verifiedInvoice=(kind=="buyer" or kind=="winner") and (bid==o.cost or buy==o.cost)
             elseif o.state=="listed" and AUCTION_EXPIRED_MAIL_SUBJECT
               and subject==AUCTION_EXPIRED_MAIL_SUBJECT:format(o.name) then
               a.kind="expired" a.link=link a.dep=o.deposit
@@ -294,7 +306,85 @@ local function inbox()
     end
     if unique then uniqueHits[#uniqueHits+1]=a end
   end
-  return uniqueHits[1],#uniqueHits
+  return uniqueHits[1],#uniqueHits,uniqueHits,hits
+end
+
+-- Observe native mailbox activity without calling a protected mail action.
+-- Arm only for the exact confirmed purchase invoice and only for a newly
+-- arrived unique bag GUID. Mail/bag events can occur in either order.
+local function mailLinkID(link)
+  return type(link)=="string" and (link:match("|H(item:[^|]+)|h") or link:match("^(item:[^|]+)")) or nil
+end
+local function rememberManualMail()
+  if not manualMail or not F.mail or manualMail.market~=F.market or manualMail.owner~=owner() then return end
+  local _,_,unique,raw=inbox()
+  if not unique then return end -- inbox may not yet be populated
+  local present,counts={},{}
+  for _,a in ipairs(raw) do
+    if a.kind=="pickup" then
+      present[a.id]=true counts[a.id]=(counts[a.id] or 0)+1
+    end
+  end
+  for id,n in pairs(counts) do
+    if n>1 then manualMail.ambiguous[id]=true end
+  end
+  for _,a in ipairs(unique) do
+    if a.kind=="pickup" and not manualMail.ambiguous[a.id] then
+      if a.verifiedInvoice then manualMail.claims[a.id]={order=a.o,link=a.link} end
+    end
+  end
+  manualMail.present=present
+end
+local function beginManualMail()
+  manualMail=nil
+  local index=bags()
+  if not index or not owner() then return end
+  local before,unknown={},{}
+  for itemID,entries in pairs(index) do
+    for _,entry in ipairs(entries) do
+      local loc=ItemLocation:CreateFromBagAndSlot(entry.bag,entry.slot)
+      local guid=C_Item.GetItemGUID(loc)
+      if guid and guid~="" then before[guid]=true else unknown[itemID]=true end
+    end
+  end
+  manualMail={market=F.market,owner=owner(),before=before,unknown=unknown,
+    claims={},present={},ambiguous={},nextCheck=0}
+  rememberManualMail()
+end
+reconcileManual=function(force)
+  local m=manualMail
+  if not m then return end
+  local now=clock()
+  if m.market~=F.market or m.owner~=owner() or (m.expires and now>m.expires) then manualMail=nil return end
+  if pending or (not force and now<(m.nextCheck or 0)) then return end
+  m.nextCheck=now+0.35
+  local index,accepted
+  for id,claim in pairs(m.claims) do
+    local o=claim.order
+    if o.guid or o.state~="delivery" or not tracked(o) then
+      m.claims[id]=nil
+    elseif not m.present[id] and not m.ambiguous[id] and not m.unknown[o.key.itemID] then
+      index=index or bags()
+      if index then
+        local loc,guid,_,weak,link=bagItem(o,index)
+        local exactLink=mailLinkID(link)
+        if loc and not m.before[guid] and (not weak or (exactLink and exactLink==mailLinkID(claim.link))) then
+          -- A GUID can belong to exactly one order. Name-only evidence
+          -- from a missing/reordered mail attachment is never sufficient.
+          local already=false
+          for _,other in pairs(F.market.orders) do if other~=o and other.guid==guid then already=true break end end
+          if not already then
+            o.guid=guid m.before[guid]=true m.claims[id]=nil
+            accepted=(accepted or 0)+1
+          end
+        end
+      end
+    end
+  end
+  if accepted then
+    F.status=("%d manuell abgeholte Flips erkannt · Planpreise gespeichert."):format(accepted)
+    if F.window:IsShown() then F.draw() end
+  end
 end
 local function matchingAuction(r)
   local v=r.item
@@ -454,9 +544,17 @@ end
 function F.tradeEvent(ev,arg)
   if ev=="MAIL_SHOW" then
     F.autoPaused=true F.mail=true F.results={} F.showDeals() F.status="Briefkasten · nur eigene Flips"
+    pcall(beginManualMail)
     F.window:Show() F.draw() return true
   elseif ev=="MAIL_CLOSED" then
-    F.mail=false offered=nil F.window:Hide() return true
+    if manualMail then manualMail.expires=clock()+10 end
+    F.mail=false offered=nil F.window:Hide()
+    pcall(reconcileManual,true)
+    return true
+  end
+  if ev=="MAIL_INBOX_UPDATE" then
+    pcall(rememberManualMail)
+    pcall(reconcileManual,true)
   end
   local a=pending
   if ev=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
@@ -502,6 +600,8 @@ function F.tradeEvent(ev,arg)
     end
   elseif a and (a.kind=="expired" or a.kind=="pickup") and ev=="BAG_UPDATE_DELAYED" then
     pcall(finishPickup,a)
+  elseif ev=="BAG_UPDATE_DELAYED" then
+    pcall(reconcileManual,true)
   elseif ev~="MAIL_INBOX_UPDATE" then return false end
   if F.window:IsShown() then F.draw() end
   return true

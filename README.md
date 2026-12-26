@@ -1,8 +1,14 @@
 # ForeverFlip
 
-**Beta 1.9.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
+**Beta 1.9.1 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
+
+## Hotfix 1.9.1: normale Postabholung
+
+Manuelle Abholung im normalen WoW-Briefkasten oder über andere Post-Addons wird beobachtet. Wenn eine eindeutige Auktionsrechnung zu einem bekannten Kauf verschwindet und das passende neue Beutelstück erscheint, wird seine Stückkennung gespeichert. Auch wenn WoW den Namenszusatz im Beutelschlüssel nicht vollständig liefert, kann ein eindeutig übereinstimmender Post- und Beutel-Link die Zuordnung bestätigen. Es wird dabei weder Post entnommen noch Gold ausgegeben.
+
+Bereits vor diesem Update manuell abgeholte Gegenstände: AH öffnen und „Verkaufen“ wählen. Wenn das Stück ohne gespeicherte Kennung nur über den vollständigen Namen zugeordnet werden kann, bestätige **Beutelstück zuordnen und prüfen** einmalig. Danach wird der ursprünglich gespeicherte Preis zum Einstellen angeboten. Abweichende Itemlevel, widersprüchliche Schlüssel, doppelte Stücke oder nicht eindeutige Rechnungen werden nicht automatisch zugeordnet. Die Diagnose zeigt die Gründe.
 
 ## Neu in 1.9: Easy-Modus und vollständiger Flip-Ablauf
 
@@ -89,4 +95,4 @@ Eindeutig bestätigte Käufe und abgeholte Erlöse werden im Handelsbuch erfasst
 
 ## Entwicklung
 
-Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Der Befehl `lua5.1 ForeverFlip/Tests/test.lua benchmark` simuliert 6.000 Einträge, 100 pro Seite, bei 60 Bildern pro Sekunde und 120 ms Antwortzeit je Anfrage. Der Test misst die simulierte Wartezeit. Im Spiel hängen die Zeiten von Marktgröße, Cache, Framerate und Serverauslastung ab. Version 1.9 besteht 7.346 simulierte Prüfungen einschließlich Altbestandsverkauf zum ursprünglichen Zielpreis, automatischer Suche, Optionen und expliziter Einzelbestätigung. Der Benchmark umfasst weiterhin 6.000 Angebote. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.
+Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Der Befehl `lua5.1 ForeverFlip/Tests/test.lua benchmark` simuliert 6.000 Einträge, 100 pro Seite, bei 60 Bildern pro Sekunde und 120 ms Antwortzeit je Anfrage. Der Test misst die simulierte Wartezeit. Im Spiel hängen die Zeiten von Marktgröße, Cache, Framerate und Serverauslastung ab. Version 1.9 besteht 7.359 simulierte Prüfungen einschließlich Altbestandsverkauf zum ursprünglichen Zielpreis, automatischer Suche, Optionen und expliziter Einzelbestätigung. Der Benchmark umfasst weiterhin 6.000 Angebote. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.

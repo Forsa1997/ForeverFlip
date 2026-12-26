@@ -1015,4 +1015,71 @@ do
   check(lone<win and lone>p0)
 end
 
+
+-- Native mail client / other mail addon: no ForeverFlip action pending.
+do
+  local original=ForeverFlipDB.markets[F.marketName]
+  local bank={ledger={},orders={},history={},names={},journal={}}
+  ForeverFlipDB.markets[F.marketName]=bank F.market=bank
+  local function order(n,suffix,name)
+    local k=AH.MakeItemKey(n,43,suffix)
+    local id=F.keyID(k)
+    local o={key=k,id=id,name=name,state="delivery",cost=20000,target=51000,owner=buyer}
+    F.record(bank,id,1,o.cost,false) bank.orders[id]=o
+    -- Modern random bonus encoded in link; bag API leaves itemSuffix at 0.
+    local x={k=AH.MakeItemKey(n,43,0),guid="manual"..n..":"..suffix,quality=2,stackCount=1,itemID=n,
+      hyperlink="|Hitem:"..n..":0:0:0:0:0:0:0:0:0:0:0:1:"..suffix.."|h["..name.."]|h"}
+    items[n]={}
+    return o,x
+  end
+  local a,x=order(9201,14327,"Probe9201 des Kanalisierers")
+  local b,y=order(9201,14325,"Probe9201 des Zauberers")
+  F.cfg.autoScan=false F.cfg.easy=true
+  inventory={} mails={{kind="buyer",link=x.hyperlink,price=20000},{kind="buyer",link=y.hyperlink,price=20000}}
+  fire("MAIL_SHOW")
+  -- Native mail pickup can report inbox change first and bag change later;
+  -- no call to F.press, TakeInboxItem or purchase API took place.
+  mails={} fire("MAIL_INBOX_UPDATE")
+  inventory={x,y} fire("BAG_UPDATE_DELAYED")
+  eq(a.guid,x.guid) eq(b.guid,y.guid)
+  fire("MAIL_CLOSED") fire("AUCTION_HOUSE_SHOW")
+  eq(F.primary.action,"prepare") eq(F.primary.saleID,a.id<b.id and a.id or b.id)
+  fire("AUCTION_HOUSE_CLOSED")
+  -- Old manual pickup predating the mailbox observer: unique full
+  -- item name / base ID is offered for explicit confirmation, not auto-post.
+  local c,z=order(9202,14338,"Probe9202 des heiligen Zorns")
+  inventory={z}
+  fire("AUCTION_HOUSE_SHOW")
+  eq(F.primary.action,"prepare") eq(F.primary.saleID,c.id) eq(c.guid,nil)
+  fire("AUCTION_HOUSE_CLOSED")
+  -- Bag event first, then mail event: GUID is not accepted while matching
+  -- letter still exists. Unrelated previously held identical items are
+  -- never claimed as a new pickup just because the invoice disappears.
+  local d,w=order(9203,14339,"Probe9203 des Naturzorns")
+  inventory={} mails={{kind="buyer",link=w.hyperlink,price=20000}}
+  fire("MAIL_SHOW") inventory={w} fire("BAG_UPDATE_DELAYED") eq(d.guid,nil)
+  mails={} fire("MAIL_INBOX_UPDATE") eq(d.guid,w.guid)
+  fire("MAIL_CLOSED")
+  local e,q=order(9204,14335,"Probe9204 des arkanen Zorns")
+  inventory={q} mails={{kind="buyer",link=q.hyperlink,price=20000}}
+  fire("MAIL_SHOW") mails={} fire("MAIL_INBOX_UPDATE") eq(e.guid,nil)
+  fire("MAIL_CLOSED")
+  local g,v=order(9205,14327,"Probe9205 des Kanalisierers")
+  inventory={} mails={{kind="buyer",link=v.hyperlink,price=20000},{kind="buyer",link=v.hyperlink,price=20000}}
+  fire("MAIL_SHOW") mails={mails[2]} inventory={v} fire("MAIL_INBOX_UPDATE")
+  mails={} fire("MAIL_INBOX_UPDATE") fire("BAG_UPDATE_DELAYED") eq(g.guid,nil)
+  fire("MAIL_CLOSED")
+  local h,u=order(9206,14325,"Probe9206 des Zauberers")
+  inventory={} mails={{kind="buyer",link=u.hyperlink,price=20000}}
+  fire("MAIL_SHOW") u.hyperlink=u.hyperlink:gsub("14325","14327")
+  inventory={u} mails={} fire("MAIL_INBOX_UPDATE") fire("BAG_UPDATE_DELAYED") eq(h.guid,nil)
+  fire("MAIL_CLOSED")
+  -- A delayed bag update after closing the mailbox is still detected.
+  local j,t=order(9207,14327,"Probe9207 des Kanalisierers")
+  inventory={} mails={{kind="buyer",link=t.hyperlink,price=20000}}
+  fire("MAIL_SHOW") mails={} fire("MAIL_INBOX_UPDATE") fire("MAIL_CLOSED")
+  inventory={t} fire("BAG_UPDATE_DELAYED") eq(j.guid,t.guid)
+  ForeverFlipDB.markets[F.marketName]=original F.market=original
+end
+
 print("PASS",checks,"checks")
