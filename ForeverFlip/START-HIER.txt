@@ -1,7 +1,7 @@
-ForeverFlip 1.5.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.6.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
 ==============================================================
 
-Nur grüne Waffen und Rüstung mit Namenszusatz. Der große rote Knopf unten
+Grüne Ausrüstung mit Zusatz sowie grüne Zauberstäbe. Der rote Knopf unten
 bestätigt die angezeigte Aktion. Jeder Kauf, jede Abholung und jedes
 Einstellen benötigt einen eigenen Klick. Ein Klick auf eine Zeile wählt
 lediglich den Gegenstand aus.
@@ -76,7 +76,7 @@ Wenn der Scan leer bleibt
 
 Bei null Treffern steht die Aufschlüsselung im Fenster. /ff diagnose gibt
 sie im Chat aus. AH-Zeilen zählt die Listeneinträge des Auktionshauses,
-Varianten die verwendbaren grünen Waffen und Rüstungen mit Zusatz.
+Varianten die erkannten grünen Stücke einschließlich der Zauberstäbe.
 Bei null AH-Zeilen fragt ForeverFlip noch einmal ohne Klassenfilter ab.
 Fehlende Gegenstandsdaten werden bis zu dreimal nachgeladen. Bei „Nur
 Nummer“ fehlt der lesbare Zusatz. Profile sind erkannte Namen oder Werte.
@@ -116,6 +116,44 @@ Bereits verbuchte Beträge niemals nochmals eintragen. Der Erlös ist der
 Nettobetrag nach Gebühren ohne die zurückgezahlte Kaution. Eine manuelle
 Buchung löst keine Spielaktion aus. Bei einem Fehlklick nimmt /ff undo
 die letzte Buchung des Marktes zurück. Das macht keinen Kauf rückgängig.
+
+Klasse und Ausrüstungsplatz
+---------------------------
+
+Über dem roten Knopf stehen der Typ und die am besten passenden Klassen.
+Der Tooltip zeigt zusätzliche Angaben. Die Auswahl bezieht alle Klassen
+ein. Die tatsächliche Klasse des Käufers ist unbekannt. Die Zuordnung
+ist eine Schätzung und beeinflusst die Reihenfolge, nicht die Marge.
+
+ForeverFlip prüft Waffenart, Rüstungsart, Stufe und Bonus. Es beachtet beim
+Kauf auch lesbare Klassenbeschränkungen im deutschen und englischen
+Tooltip. Kette erhält etwa ab Stufe 40 für Jäger und Schamanen Vorrang.
+Ringe und Umhänge werden unabhängig von der Rüstungsart bewertet. Bei
+klaren Widersprüchen wie Schattenbonus auf Platte gibt es keinen
+Kaufvorschlag. Unbekannte Kombinationen erhalten keinen Klassenbonus.
+„/ff diagnose“ zählt erkannte Zauberstäbe und die bereits in der Vorauswahl
+wegen ungeeigneter Werte oder Klassen ausgeschlossenen Angebote.
+
+Zauberstäbe erhalten beim Sortieren einen Bonus, bis einschließlich
+benötigter Stufe 30 einen weiteren. Wenn mindestens zwei andere
+Zauberstäbe mit höchstens zwei Stufen Abstand bei Itemlevel und benötigter
+Stufe lesbare DPS haben, zählt der Vergleich mit dem Median. Mehr als
+10 % darüber verbessert den Rang, mehr als 10 % darunter senkt ihn.
+Eine schwächere Waffe kann den direkten Vergleichspreis anteilig senken.
+Die Schadensart des Schusses allein ist kein Bonus auf Zauberschaden.
+
+Bei grünen Zauberstäben ohne Zusatz werden nur ein zweiter identischer
+Sofortkauf oder drei eigene Abschlüsse desselben Grunditems als Preisbasis
+akzeptiert. Der vollständige Name muss bei der Einzelprüfung stimmen.
+Für alle anderen Gegenstände bleibt der Zusatz Voraussetzung.
+
+Ab drei eigenen ähnlichen Abschlüssen bekommen Gruppen mit mindestens
+zwei Dritteln profitablen Flips binnen 48 Stunden einen Bonus. Bei weniger
+als einem Drittel sinkt ihr Rang. Auch ein seit 48 Stunden offenes
+vergleichbares Stück senkt den Rang. Gemessen wird vom Kauf bis zur
+Buchung des Erlöses. Spätes Abholen der Post kann die Dauer verlängern.
+Der CSV-Export enthält die geschätzte Zielgruppe, die Gewichtung, verfügbare
+DPS und die bisherigen schnellen sowie länger offenen Flips.
 
 Preisvergleich
 --------------

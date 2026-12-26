@@ -28,6 +28,7 @@ local fmt=F.coins
 local perpage=6
 local win,head,view,status,market,run,foot,details,explain,limits,primary,skip,empty,subline
 local rows={}
+local audience
 local form,openForm,logButton,formData,costButton,exportButton,export,showExport,exportMarket
 local tab="deals"
 local function review() return tab~="deals" end
@@ -79,6 +80,14 @@ local function tooltip(b)
         local v=r.item
         GameTooltip:AddLine(("Stufe %d  ·  Itemlevel %d  ·  %d Vergleiche"):format(v.req,v.level,v.peers),1,1,1)
         do
+          GameTooltip:AddLine(F.fitLabel(v),0.62,1,0.77,true)
+          if v.dpsRef then GameTooltip:AddLine(("Ähnliche Zauberstäbe: %.1f DPS im Median"):format(v.dpsRef),1,0.85,0.5) end
+          if v.soldCount and v.soldCount>0 then
+            GameTooltip:AddLine(("%d/%d eigene Flips binnen 48 h im Plus"):format(v.quick,v.soldCount),1,1,1)
+          end
+          if v.waiting and v.waiting>0 then
+            GameTooltip:AddLine(("Seit mindestens 48 h offen: %d ähnliche Käufe"):format(v.waiting),1,0.6,0.4)
+          end
           if v.points then GameTooltip:AddLine("Attributpunkte der Kombination: "..v.points,0.6,1,0.8) end
           if v.seed then
             GameTooltip:AddLine(("Video-Faktor für diese Rüstungsart: %.1fx"):format(v.seed),1,0.85,0.5)
@@ -123,8 +132,8 @@ local function listData()
     for _,id in ipairs(data) do
       local r=F.results[id]
       local eligible=r.deal.cost+2*r.deal.dep<=free and now-r.item.seen<=300
-      scores[id]=(eligible and 32 or 0)+(valid(r) and 16 or 0)+(r.ref and 1 or 0)-(F.risk(id,now) and 8 or 0)
-        +(F.special(r.item,r.deal) and 4 or 0)+(r.item and r.item.soldMedian and 2 or 0)
+      scores[id]=(eligible and 64 or 0)+(valid(r) and 32 or 0)+(r.ref and 1 or 0)
+        +F.priority(r.item,r.deal,now)
     end
     table.sort(data,function(a,b)
       local u,v=F.results[a],F.results[b]
@@ -179,6 +188,7 @@ local function cells(id)
     if green.model then badge=tint(gold,green.model) end
     if r.item.soldMedian then badge=tint(teal,"Verkäufe") end
     if F.special(r.item,d) then badge=tint("89f690","Zusatz") end
+    if green.wand then badge=tint("76d8ff","Zauberstab") end
   end
   if valid(r) and F.risk(id,GetServerTime()) then badge=tint(red,"Vorsicht") end
   if r.pending then badge=tint(gold,"Offen") end
@@ -249,7 +259,7 @@ function F.draw()
     a="Start "..fmt(cfg.capital).."   ·   Realisiert "..fmt(earned).."   ·   Gebunden "..fmt(capital)
     b="Verlorene Kaution nur einmal abziehen.  ·  /ff undo nimmt die letzte Buchung zurück."
   else
-    a="Grüne Rüstung und Waffen mit Namenszusatz"
+    a="Grüne Ausrüstung und Zauberstäbe"
     b="Pro Stück höchstens "..fmt(math.floor(cfg.budget/2)).."    ·    Preis und Variante vor jedem Kauf prüfen."
   end
   local text,action,enabled=F.offer(tab)
@@ -277,6 +287,8 @@ function F.draw()
   elseif action.kind=="collect" then b="Eingang "..fmt(action.money).." inkl. erstatteter Kaution. Bei Eingang automatisch buchen."
   elseif action.kind=="wait" and F.running then a=F.status b="Der Scan löst keine Käufe aus." end
   if action.hint then b=action.hint end
+  local showFit=(action.kind=="buy" or action.kind=="refresh") and r and r.item
+  audience:SetText(showFit and F.fitLabel(r.item) or "")
   details:SetText(a or "") explain:SetText(b or "")
   primary:SetText(text)
   primary:SetEnabled(not not (enabled and not formData and not exportMarket))
@@ -346,7 +358,7 @@ function F.build()
   local header=CreateFrame("Frame",nil,view)
   header:SetSize(712,24) header:SetPoint("TOPLEFT",16,-92)
   head=cols(header,6,"GameFontNormalSmall")
-  empty=label(view,36,182,672,"GameFontHighlight","CENTER")
+  empty=label(view,36,165,672,"GameFontHighlight","CENTER")
   for i=1,perpage do
     local b=CreateFrame("Button",nil,view)
     rows[i]=b b:SetSize(712,40) b:SetPoint("TOPLEFT",16,-118-(i-1)*41)
@@ -366,8 +378,9 @@ function F.build()
     b:SetScript("OnLeave",function() GameTooltip:Hide() end)
   end
   rect(view,16,370,712,64,0.05,0.035,0.02,0.88)
-  details=label(view,26,378,690,"GameFontNormalLarge","CENTER")
-  explain=label(view,26,404,690,"GameFontHighlightSmall","CENTER")
+  details=label(view,26,374,690,"GameFontNormalLarge","CENTER")
+  audience=label(view,26,396,690,"GameFontNormalSmall","CENTER")
+  explain=label(view,26,414,690,"GameFontHighlightSmall","CENTER")
   primary=button(view,192,442,360,"Grüne Ausrüstung scannen",function() F.press(tab) end,true)
   F.primary=primary
   skip=button(view,24,447,147,"Überspringen",function()

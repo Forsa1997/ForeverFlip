@@ -1,6 +1,6 @@
 local _,F=...
 local floor,max,min=math.floor,math.max,math.min
-local cachedMarket,stats,greenSales,ratios
+local cachedMarket,stats,greenSales,ratios,openGroups
 local function reset() cachedMarket=nil end
 
 -- Copy the model output at the time the booking dialog opens. Do not retain
@@ -11,7 +11,7 @@ function F.quote(r)
   return {scan=r.time,ref=r.ref,samples=r.samples or 0,low=r.low,planQty=d.qty,
     planCost=d.cost,target=d.target,fee=d.fees,deposit=d.dep,forecast=d.net,
     ask=d.ask,depth=d.depth,roi=d.roi,stale=r.stale and 1 or 0,
-    category="gear",profile=v.profile,profileKey=v.profileKey,points=v.points,
+    category="gear",buyers=v.buyers,fit=v.fit,dps=v.dps,quick=v.quick,waiting=v.waiting,profile=v.profile,profileKey=v.profileKey,points=v.points,
     basis=v.basis,source=v.source,model=v.model,seed=v.seed,factor=v.factor,factorSales=v.factorSales,
     suffix=v and not v.bag and v.suffix or nil, level=v and v.level,
     group=v and not v.bag and v.group or nil, required=v and v.req,
@@ -35,7 +35,7 @@ function F.record(market,id,units,total,isSale,quote)
   local log=market.journal or {}
   local e={id=id,kind=kind,at=GetServerTime(),qty=units,amount=total,
     oldQty=p.qty,oldCost=p.cost,oldEarned=p.earned,created=not old,
-    name=F.name(id),version="1.5.0",cut=F.cut}
+    name=F.name(id),version="1.6.0",cut=F.cut}
   local gain=0
   if kind=="buy" then
     if quote then
@@ -140,6 +140,15 @@ local function rebuild(m)
       end
     end
   end
+  openGroups={}
+  for _,s in pairs(stats) do
+    local c=s.open
+    if c and c.group and c.level and c.req and not c.legacy then
+      local t=openGroups[c.group] or {}
+      openGroups[c.group]=t
+      t[#t+1]=c
+    end
+  end
   cachedMarket=m
 end
 -- Blend the lower median of our own completed sales into the initial
@@ -170,17 +179,24 @@ end
 function F.greenReference(v,now)
   if cachedMarket~=F.market then rebuild(F.market) end
   local t=greenSales[v.group] or {}
-  local values={}
+  local values,quick={},0
   for i=#t,1,-1 do
     local c=t[i]
     if c.finish<=now and now-c.finish<=60*86400 and math.abs(c.level-v.level)<=4
       and math.abs(c.req-v.req)<=4 then
       values[#values+1]=max(0,c.spent+c.net)
+      if c.net>0 and c.duration<=48*3600 then quick=quick+1 end
       if #values==20 then break end
     end
   end
   table.sort(values)
-  return #values>=3 and values[math.ceil(#values/2)] or nil,#values
+  local waiting=0
+  for _,c in ipairs(openGroups[v.group] or {}) do
+    if now-c.start>=48*3600 and math.abs(c.level-v.level)<=4 and math.abs(c.req-v.req)<=4 then
+      waiting=waiting+1
+    end
+  end
+  return #values>=3 and values[math.ceil(#values/2)] or nil,#values,quick,waiting
 end
 function F.duration(seconds)
   if not seconds then return "-" end
@@ -213,7 +229,7 @@ local columns={"version","at","id","name","kind","qty","amount","gain","oldQty",
   "afterQty","afterCost","cut","category","suffix","level","scan","stale","ref","samples","low",
   "planQty","planCost","target","fee","deposit","forecast","expected","ask","depth","roi",
   "budget","minProfit","minROI","maxQty","group","required","siblings","learned","completed",
-  "profile","profileKey","points","basis","source","model","seed","factor","factorSales"}
+  "profile","profileKey","points","basis","source","model","seed","factor","factorSales","buyers","fit","dps","quick","waiting"}
 local function field(x)
   if x==nil then return "" end
   if type(x)=="number" then return x==floor(x) and ("%.0f"):format(x) or ("%.3f"):format(x) end

@@ -1,6 +1,6 @@
 # ForeverFlip
 
-**Beta 1.5.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Rüstung und Waffen mit zufälligem Namenszusatz, die sich im selben Auktionshaus weiterverkaufen lassen könnten.
+**Beta 1.6.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
@@ -10,6 +10,17 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 2. Aus dem entpackten Repository nur den inneren Ordner `ForeverFlip` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren. Die Datei `ForeverFlip.toc` muss direkt im Ordner `AddOns\ForeverFlip\` liegen.
 3. Bei einem Update den alten Addon-Ordner ersetzen und den WTF-Ordner beibehalten. Die bisherigen Buchungen bleiben erhalten.
 4. WoW starten, das Addon in der Charakterauswahl aktivieren und das Auktionshaus öffnen. Mit `/ff` oder `/foreverflip` lässt sich das Fenster ein- und ausblenden.
+
+## Welche Klassen kommen als Käufer infrage?
+
+Über dem Kaufknopf siehst du die vermutete Zielgruppe. ForeverFlip vergleicht den Bonus mit dem Waffentyp oder der Rüstungsart und der benötigten Stufe. Die Reihenfolge berücksichtigt alle neun Klassen, unabhängig von deiner eigenen Figur. Das ist eine Einschätzung der Eignung. Das Auktionshaus nennt keine Käuferklassen.
+
+- Ein Zauberstab mit Schattenbonus kommt für Hexenmeister und Priester infrage. Ein Zauberstab mit reinem Stärkebonus fällt aus der Auswahl.
+- Bei grünen Zauberstäben zählt auch der angezeigte Schaden pro Sekunde, sofern WoW ihn liefert. Bis einschließlich Stufe 30 erhalten sie beim Sortieren einen zusätzlichen Punkt.
+- Ein grüner Zauberstab ohne Zufallszusatz braucht einen zweiten identischen Sofortkauf oder mindestens drei vergleichbare eigene Abschlüsse desselben Grunditems. Es gibt keinen pauschalen Aufschlag für Waffen.
+- Die eigene Bilanz beeinflusst die Reihenfolge. Ähnliche offene Stücke ab 48 Stunden bremsen weitere Käufe. Der Tooltip zeigt, wie viele passende Flips innerhalb von 48 Stunden Gewinn gebracht haben.
+
+Die Klassenregeln orientieren sich an der [Ausrüstungstabelle für Forever](https://www.wofwforever.com/en/guides/wow-forever-loot-rolls/) und an Levelguides für [Priester](https://mobalytics.gg/wow-forever/classes/priest-leveling-guide-yumytv) und [Hexenmeister](https://mobalytics.gg/wow-forever/classes/warlock-leveling-guide). Gewichtung, Zeitfenster und Schwellen sind eigene Annahmen. Die Regeln stehen in [ClassFit.lua](ForeverFlip/ClassFit.lua).
 
 ## Mehrere Einkäufe pro Scan
 

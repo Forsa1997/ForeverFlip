@@ -64,6 +64,7 @@ function F.diagnosis()
   return {
     ("AH-Zeilen %d   ·   Daten fehlen %d   ·   Ohne Zusatz %d   ·   Sonstige %d"):format(z.rows,z.missing,z.plain,z.skip),
     ("Varianten %d   ·   Profile %d   ·   Nur Nummer %d   ·   Über Limit %d"):format(z.gear or 0,z.profiles or 0,z.numeric,z.over or 0),
+    ("Zauberstäbe %d   ·   Unpassende Klasse / Werte %d"):format(z.wands or 0,z.unsuitable or 0),
     ("Filter / Bestand %d   ·   Ohne Preisbasis %d   ·   Marge %d   ·   Kapital %d"):format(z.filters or 0,z.noRef or 0,z.margin or 0,z.funds or 0),
     ("Kandidaten %d   ·   Geprüft %d   ·   Verworfen %d   ·   Fehler %d   ·   Treffer %d"):format(z.candidates or 0,z.details or 0,z.rejected or 0,z.failed or 0,z.hits or 0),
     z.reason or ""

@@ -567,4 +567,113 @@ do
   AH.PlaceBid=originalBuy
 end
 
+-- Class suitability, weapon DPS, fixed green wands and turnover.
+do
+  local function fit(class,sub,profile,req,slot)
+    local v={class=class,sub=sub,req=req or 22,profile=profile,slot=slot or "INVTYPE_CHEST"}
+    F.classFit(v)
+    return v
+  end
+  local w=fit(2,19,"shadow")
+  eq(w.buyers,"Hexenmeister, Priester") eq(w.kind,"Zauberstab")
+  check(w.fit>fit(4,1,"shadow").fit) check(w.fit>fit(2,19,"shadow",52).fit)
+  eq(fit(2,19,"healing").buyers,"Priester")
+  eq(fit(2,19,"frost").buyers,"Magier")
+  check(fit(2,19,"strength").excluded) check(fit(4,4,"shadow",49).excluded)
+  check(fit(2,2,"healing").excluded) check(fit(2,19,"monkey").excluded)
+  eq(fit(2,2,"monkey").buyers,"Jäger")
+  eq(fit(4,3,"bear",32).buyers,"Krieger, Paladin")
+  eq(fit(4,3,"monkey",42).buyers,"Jäger, Schamane")
+  eq(fit(4,2,"monkey",42).buyers,"Schurke, Druide")
+  eq(fit(4,4,"healing",47).buyers,"Paladin")
+  eq(fit(4,6,"healing",41).buyers,"Paladin, Schamane")
+  eq(fit(4,0,"nature",31,"INVTYPE_FINGER").buyers,"Druide, Schamane")
+  eq(fit(4,1,"monkey",31,"INVTYPE_CLOAK").fit,2)
+  check(not fit(4,1,nil).excluded)
+  eq(F.profile("der Stärke",nil,2,19),"strength")
+  eq(F.profile("of Intellect",nil,2,19),"intellect")
+  local oldAH,oldInfo,oldTooltip,oldLink=AH.GetItemKeyInfo,C_Item.GetItemInfo,C_TooltipInfo,AH.GetItemKeySampleLink
+  local saved=F.market
+  fire("AUCTION_HOUSE_SHOW")
+  F.market={history={},ledger={},orders={}}
+  local tableData={}
+  local rows={}
+  local function add(id,sub,suffix,p,dps,qty,quality)
+    local name="A"..id..(suffix and (" "..suffix) or "")
+    local k=AH.MakeItemKey(id,25,suffix and 101 or 0)
+    local link="|Hitem:"..id..":0|h["..name.."]|h"
+    tableData[id]={sub=sub,name=name,dps=dps,link=link,q=quality or 2}
+    rows[#rows+1]={itemKey=k,minPrice=p,totalQuantity=qty or 1}
+    items[id]={{itemKey=k,auctionID=2000+id,buyoutAmount=p,quantity=1,itemLink=link}}
+    return F.keyID(k)
+  end
+  function AH.GetItemKeyInfo(k)
+    local t=tableData[k.itemID]
+    return {itemName=t.name,quality=t.q}
+  end
+  function AH.GetItemKeySampleLink(k) return tableData[k.itemID].link end
+  function C_Item.GetItemInfo(id)
+    local t=tableData[id]
+    return "A"..id,t.link,t.q,25,20,nil,nil,1,t.sub==19 and "INVTYPE_RANGEDRIGHT" or "INVTYPE_CHEST",nil,1000,t.sub==19 and 2 or 4,t.sub
+  end
+  local classLine
+  C_TooltipInfo={GetHyperlink=function(link)
+    local id=tonumber(link:match("item:(%d+)"))
+    local d=tableData[id].dps
+    return {lines={{leftText=d},{leftText=classLine}}}
+  end}
+  local wand=add(40,19,"des Schattenzorns",11000,"(18,5 Schaden pro Sekunde)")
+  add(41,19,"des Schattenzorns",39000,"(14.2 damage per second)")
+  add(42,19,"der Stärke",1000,"(15.8 DPS)")
+  local cloth=add(43,1,"des Schattenzorns",10000)
+  add(44,1,"des Schattenzorns",49000)
+  local fixed=add(45,19,nil,13000,nil,2)
+  add(46,19,nil,1100,nil,1,3)
+  add(47,1,nil,1000)
+  local raw=items[45][1]
+  items[45][2]={itemKey=raw.itemKey,auctionID=8000,buyoutAmount=42000,quantity=1,itemLink=raw.itemLink}
+  local s,l=model(rows)
+  eq(l[1],wand) eq(#l,3) eq(s.diag.unsuitable,1) eq(s.diag.wands,4)
+  eq(s.byID["46:25:0"],nil) eq(s.byID["47:25:0"],nil)
+  local v=s.byID[wand]
+  eq(v.dps,18.5) eq(v.dpsRef,15) eq(v.fit,5)
+  eq(v.seed,nil) eq(v.anchor,39000)
+  local r=F.checkGear(v)
+  check(r.deal) eq(r.deal.target,27299)
+  check(F.fitLabel(v):find("Zauberstab")) check(F.fitLabel(v):find("18.5 DPS",1,true))
+  local f=s.byID[fixed]
+  check(f.fixed and f.checkName) eq(f.peers,0)
+  check(F.checkGear(f).deal)
+  items[45][2].itemLink=items[41][1].itemLink
+  eq(F.checkGear(f).deal,nil)
+  items[45][2]=nil eq(F.checkGear(f).deal,nil)
+  classLine="Klassen: |cffffffffMagier|r"
+  eq(F.checkGear(v).deal,nil)
+  classLine="Classes: Priest"
+  check(F.checkGear(v).deal) eq(v.buyers,"Priester")
+  classLine=nil
+  C_TooltipInfo.GetHyperlink=function() error("unavailable") end
+  check(F.checkGear(v).deal)
+  F.results[wand]=r F.results[cloth]=F.checkGear(s.byID[cloth])
+  r.time=GetServerTime() F.results[cloth].time=GetServerTime()
+  check(F.results[cloth].deal.net>r.deal.net)
+  F.selected=nil F.draw() eq(F.selected,wand)
+  local q=F.quote(r)
+  eq(q.dps,18.5) eq(q.buyers,"Priester")
+  for i=1,3 do
+    local id=(10000+i)..":25:101"
+    F.record(F.market,id,1,11000,false,q)
+    F.record(F.market,id,1,28000,true)
+  end
+  local price,n,quick,waiting=F.greenReference(v,GetServerTime())
+  eq(n,3) eq(quick,3) eq(waiting,0)
+  F.record(F.market,"15001:25:101",1,11000,false,q)
+  eq(select(4,F.greenReference(v,GetServerTime()+172799)),0)
+  eq(select(4,F.greenReference(v,GetServerTime()+172800)),1)
+  check(F.undo(F.market)) eq(select(4,F.greenReference(v,GetServerTime()+172800)),0)
+  AH.GetItemKeyInfo,C_Item.GetItemInfo,C_TooltipInfo,AH.GetItemKeySampleLink=oldAH,oldInfo,oldTooltip,oldLink
+  fire("AUCTION_HOUSE_CLOSED")
+  F.market=saved F.results={}
+end
+
 print("PASS",checks,"checks")

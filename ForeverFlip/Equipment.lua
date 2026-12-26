@@ -13,7 +13,7 @@ local function identify(row)
   local info=AH.GetItemKeyInfo(k,false)
   if not info or not info.itemName or not info.quality then return nil,"missing" end
   if info.isCommodity or info.quality~=2 then return nil,"skip" end
-  local base,_,quality,ilvl,req,_,_,_,slot,_,vendor,class,sub=C_Item.GetItemInfo(k.itemID)
+  local base,baseLink,quality,ilvl,req,_,_,_,slot,_,vendor,class,sub=C_Item.GetItemInfo(k.itemID)
   if not base or not vendor or not class or not sub then return nil,"missing" end
   if quality~=2 or (class~=2 and class~=4) or not slot or slot=="" then return nil,"skip" end
   local link=AH.GetItemKeySampleLink and AH.GetItemKeySampleLink(k)
@@ -31,7 +31,11 @@ local function identify(row)
   end
   local suffix=name:sub(1,#base)==base and name:sub(#base+1):match("^%s*(.-)%s*$") or ""
   local checkName=(k.itemSuffix or 0)==0
-  if checkName and (suffix=="" or not link or link:match("%[(.-)%]")~=name) then return nil,"plain" end
+  local fixed=checkName and suffix=="" and name==base and class==2 and sub==19
+  if fixed then
+    suffix="Ohne Zusatz"
+    link=link or baseLink
+  elseif checkName and (suffix=="" or not link or link:match("%[(.-)%]")~=name) then return nil,"plain" end
   if suffix=="" then
     suffix="#"..k.itemSuffix
     name=name.." ["..suffix.."]"
@@ -40,10 +44,16 @@ local function identify(row)
   if level<=0 then return nil,"missing" end
   local profile,seed,points=F.profile(suffix,link,class,sub)
   local slotGroup=table.concat({class,sub,slot},":")
-  return {id=F.keyID(k),key=k,name=name,base=base,group=slotGroup..":"..suffix,level=level,req=req or 0,
+  -- Never treat different fixed wands as the same random suffix.
+  local group=slotGroup..":"..(fixed and ("fixed:"..k.itemID) or suffix)
+  local v={id=F.keyID(k),key=k,name=name,base=base,group=group,level=level,req=req or 0,
+    class=class,sub=sub,slot=slot,fixed=fixed,
     price=row.minPrice,vendor=vendor,suffix=suffix,seen=GetServerTime(),checkName=checkName or reconstructed,
     slotGroup=slotGroup,profile=profile,seed=seed,points=points,total=row.totalQuantity,
     profileKey=profile and table.concat({class,sub,profile},":")}
+  if class==2 and sub==19 then F.inspectGear(v,link or baseLink) end
+  F.classFit(v)
+  return v
 end
 local function append(index,key,v)
   index[key]=index[key] or {}
@@ -93,21 +103,33 @@ local function matches(v)
     and v.req>=(F.cfg.fromLevel or 0) and v.req<=(F.cfg.toLevel or 60)
 end
 local function compare(scan,v,now)
-  local byID,prices={},{}
+  local byID,prices,damage={},{},{}
   for _,other in ipairs(scan.slots[v.slotGroup]) do
     local id=other.key.itemID
     local similar=other.group==v.group or (v.profile and v.profile==other.profile)
-    if similar and id~=v.key.itemID and math.abs(other.level-v.level)<=4 and math.abs(other.req-v.req)<=4 then
+    if v.wand and v.dps and other.dps and id~=v.key.itemID and math.abs(other.req-v.req)<=2
+      and math.abs(other.level-v.level)<=2 then damage[id]=other.dps end
+    if not v.fixed and not other.fixed and similar and id~=v.key.itemID and math.abs(other.level-v.level)<=4 and math.abs(other.req-v.req)<=4 then
       local price=other.price
       if v.points and other.points then price=floor(price*min(1,v.points/other.points)) end
+      if v.wand and v.dps and other.dps then price=floor(price*min(1,v.dps/other.dps)) end
       byID[id]=min(byID[id] or math.huge,price)
     end
   end
   for _,p in pairs(byID) do prices[#prices+1]=p end
   table.sort(prices)
+  local sample={}
+  for _,dps in pairs(damage) do sample[#sample+1]=dps end
+  if #sample>=2 then
+    table.sort(sample)
+    v.dpsRef=(sample[ceil(#sample/2)]+sample[floor(#sample/2)+1])/2
+  end
   v.peers=#prices
   v.normal=ordinaryPrice(scan,v)
-  v.soldMedian,v.soldCount=F.greenReference(v,now)
+  v.soldMedian,v.soldCount,v.quick,v.waiting=F.greenReference(v,now)
+  v.fast=v.soldCount>=3 and v.quick*3>=v.soldCount*2
+  v.slow=v.waiting>0 or (v.soldCount>=3 and v.quick*3<v.soldCount)
+  F.classFit(v)
   v.anchor,v.model,v.discount=nil,nil,85
   if #prices>=3 or v.soldMedian then
     v.anchor=min(prices[1] or math.huge,v.soldMedian or math.huge)
@@ -123,7 +145,7 @@ local function compare(scan,v,now)
       v.anchor=prices[1]
       v.model="Attribut"
       v.discount=#prices==1 and 70 or 80
-    elseif v.profile and not prices[1] and (v.total or 0)>1 and (not v.seed or v.seed>1) then
+    elseif (v.profile or v.wand) and not prices[1] and (v.total or 0)>1 and (not v.seed or v.seed>1) then
       v.model="Identisch"
       v.discount=70
       return nil,"probe"
@@ -137,12 +159,15 @@ end
 function F.shortlist(scan)
   local list,probes,now={},{},GetServerTime()
   local z=scan.diag or {}
+  z.unsuitable,z.wands=0,0
   z.gear,z.profiles,z.over,z.filters,z.noRef,z.margin,z.funds=0,0,0,0,0,0,0
   z.details,z.failed,z.hits,z.rejected,z.candidates=0,0,0,0,0
   for id,v in pairs(scan.byID) do
     z.gear=z.gear+1
+    if v.wand then z.wands=z.wands+1 end
     if v.profile then z.profiles=z.profiles+1 end
     if F.held(id) or not matches(v) then z.filters=z.filters+1
+    elseif v.excluded then z.unsuitable=z.unsuitable+1
     elseif v.price>F.cfg.budget/2 then z.over=z.over+1
     else
       local d,why=compare(scan,v,now)
@@ -153,24 +178,31 @@ function F.shortlist(scan)
       else z[why]=z[why]+1 end
     end
   end
-  z.candidates=#list+#probes
-  local priority={}
+  for _,id in ipairs(probes) do list[#list+1]=id end
+  z.candidates=#list
+  local priority,profit={},{}
   for _,id in ipairs(list) do
-    local v=scan.byID[id]
-    do
-      priority[id]=(F.special(v,F.results[id].deal) and 2 or 0)
-        +(v.soldMedian and 1 or 0)-(F.risk(id,now) and 4 or 0)
-    end
+    local v,r=scan.byID[id],F.results[id]
+    local d=r and r.deal
+    priority[id]=F.priority(v,d,now)
+    profit[id]=d and d.net or -v.price
   end
   table.sort(list,function(a,b)
-    local x,y=scan.byID[a],scan.byID[b]
     if priority[a]~=priority[b] then return priority[a]>priority[b] end
-    return F.results[a].deal.net>F.results[b].deal.net
+    if profit[a]~=profit[b] then return profit[a]>profit[b] end
+    return a<b
   end)
-  while #list>30 do F.results[table.remove(list)]=nil end
-  table.sort(probes,function(a,b) return scan.byID[a].price<scan.byID[b].price end)
-  for i=1,min(#probes,30-#list) do list[#list+1]=probes[i] end
-  return list
+  -- Do not let unpriced probes crowd out an entire page of known deals.
+  local chosen,checks={},0
+  local maxChecks=max(6,30-(#list-#probes))
+  for _,id in ipairs(list) do
+    local probe=scan.byID[id].model=="Identisch"
+    if #chosen<30 and (not probe or checks<maxChecks) then
+      chosen[#chosen+1]=id
+      if probe then checks=checks+1 end
+    else F.results[id]=nil end
+  end
+  return chosen
 end
 function F.checkGear(v)
   local k=v.key
@@ -199,6 +231,10 @@ function F.checkGear(v)
   if GetServerTime()-v.seen>300 then return empty("Vergleich veraltet · Ausrüstung neu scannen")
   elseif prices[2] then ceiling=min(ceiling or math.huge,prices[2]) end
   if not ceiling then return empty("Kein zweiter Sofortkauf") end
+  if v.class then
+    F.inspectGear(v,chosen.itemLink)
+    if not F.classFit(v) then return empty("Keine passende Klasse für diesen Bonus") end
+  end
   local history=F.market.history
   history[v.id]=history[v.id] or {}
   local ref,n=F.history(history[v.id],GetServerTime(),cost)

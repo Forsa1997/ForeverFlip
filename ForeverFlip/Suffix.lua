@@ -8,6 +8,9 @@ local matrix={
   monkey={[2]=22,[3]=12}, protection={9,6,8,9}, spirit={9,6,8,9}
 }
 local aliases={
+  intellect={"of intellect","der intelligenz"},agility={"of agility","der beweglichkeit"},
+  strength={"of strength","der stärke"},power={"of power","der angriffskraft"},
+  owl={"of the owl","der eule"},
   shadow={"shadow wrath","schattenzorn","schattigen zorn","schattenschaden","schattenwut","schattenfuror"},
   magic={"of magic","der magie","zaubermacht","zauberkraft"},
   healing={"of healing","der heilung","heilkraft"},
@@ -46,6 +49,9 @@ local function readStats(link)
   if c>0 and b>0 and a+i==0 then return "bear",c+b end
   if c>0 and a>0 and b+i==0 then return "tiger",c+a end
   if b>0 and i>0 and a+c==0 then return "eagle",b+i end
+  if i>0 and a+b+c==0 then return "intellect",i end
+  if a>0 and b+c+i==0 then return "agility",a end
+  if c>0 and a+b+i==0 then return "strength",c end
 end
 function F.profile(suffix,link,class,sub)
   local named=byName(suffix)
