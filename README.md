@@ -1,6 +1,6 @@
 # ForeverFlip
 
-**Beta 1.4.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Rüstung und Waffen mit zufälligem Namenszusatz, die sich im selben Auktionshaus weiterverkaufen lassen könnten.
+**Beta 1.5.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Rüstung und Waffen mit zufälligem Namenszusatz, die sich im selben Auktionshaus weiterverkaufen lassen könnten.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
@@ -11,12 +11,20 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 3. Bei einem Update den alten Addon-Ordner ersetzen und den WTF-Ordner beibehalten. Die bisherigen Buchungen bleiben erhalten.
 4. WoW starten, das Addon in der Charakterauswahl aktivieren und das Auktionshaus öffnen. Mit `/ff` oder `/foreverflip` lässt sich das Fenster ein- und ausblenden.
 
+## Mehrere Einkäufe pro Scan
+
+Scanne einmal und bestätige auf dem roten Knopf den ersten Sofortkauf. Nach der passenden Bestätigung vom Auktionshaus verschwindet nur das gekaufte Stück. Der Knopf zeigt den nächsten passenden Kauf an. Prüfe den Namen und den Preis vor jedem Klick. Über **Überspringen** lässt du einen Vorschlag aus.
+
+Die untere Zeile zeigt die Zahl der Käufe, die Ausgaben dieses Scans, die Kautionsreserve und die übrigen Treffer. Das Addon aktualisiert bei Bedarf den Preis des nächsten Angebots. Ein Preiswechsel benötigt eine neue Bestätigung. Solange eine Serverantwort aussteht, bleibt der Knopf gesperrt. Du kannst jederzeit aufhören und alle Käufe am Briefkasten nacheinander abholen.
+
+Pro exakter Variante (Item-ID, Itemlevel und Zusatz-ID) bleibt ein Stück gleichzeitig offen. Andere Varianten und andere Gegenstände können direkt folgen. Für jedes noch einzustellende Stück mit bekannter Kaution hält das Addon zwei Kautionen im Budget frei.
+
 ## Erste Runde
 
 | Ort | Was der Knopf anbietet |
 | --- | --- |
 | Auktionshaus | Grüne Ausrüstung scannen und den ersten Treffer anzeigen |
-| Auktionshaus | Bei Bedarf den Preis aktualisieren, dann genau ein Stück zum angezeigten Sofortkaufpreis kaufen |
+| Auktionshaus | Je Klick ein Angebot zum angezeigten Sofortkaufpreis kaufen, bis du fertig bist |
 | Briefkasten | Das zugeordnete Stück abholen |
 | Auktionshaus | Konkurrenz und Kaution prüfen, dann das Stück für acht Stunden einstellen |
 | Briefkasten | Erlös abholen oder eine abgelaufene Auktion zurücknehmen |

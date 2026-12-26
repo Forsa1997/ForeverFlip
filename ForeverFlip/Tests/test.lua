@@ -462,4 +462,109 @@ cmd("diagnose") check(not F.running)
 C_Item.GetItemInfo=originalInfo
 fire("AUCTION_HOUSE_CLOSED")
 
+-- Real scan -> three separate user clicks -> three separate receipts.
+-- Each pair of rows has a different level so each cheap item is a deal.
+do
+  local saved=F.market
+  local requests,originalBuy={},AH.PlaceBid
+  function AH.PlaceBid(id,price) requests[#requests+1]={id=id,price=price} end
+  local function serialScan(offset,prices)
+    fire("AUCTION_HOUSE_SHOW")
+    F.market={ledger={},orders={},history={}}
+    browse={}
+    local ids,keys={},{}
+    for i,cost in ipairs(prices) do
+      local itemID=offset+i
+      local key=AH.MakeItemKey(itemID,i*8,800+i)
+      local other=AH.MakeItemKey(itemID+100,i*8,900+i)
+      browse[#browse+1]={itemKey=key,minPrice=cost}
+      browse[#browse+1]={itemKey=other,minPrice=90000}
+      items[itemID]={{itemKey=key,quantity=1,buyoutAmount=cost,auctionID=itemID+1000}}
+      ids[i],keys[i]=F.keyID(key),key
+    end
+    eq(F.purchased,0)
+    press("scan") tick() fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    tick() tick(1.7)
+    for i=1,#prices do
+      tick() fire("ITEM_SEARCH_RESULTS_UPDATED",queries[#queries])
+    end
+    check(not F.running) eq(F.diag.hits,#prices)
+    return ids,keys
+  end
+  local done="AUCTION_HOUSE_PURCHASE_COMPLETED"
+  local ids,keys=serialScan(600,{10000,15000,20000})
+  eq(F.selected,ids[1])
+  local before=#queries
+  for i,price in ipairs({10000,15000,20000}) do
+    eq(F.selected,ids[i])
+    eq(F.primary.action,"buy")
+    press("buy")
+    eq(#requests,i) eq(requests[i].price,price) eq(requests[i].id,1600+i)
+    eq(F.primary.action,"wait")
+    F.primary.scripts.OnClick(F.primary)
+    fire(done,9999) eq(F.purchased,i-1) check(F.busy())
+    fire(done,1600+i) eq(F.purchased,i)
+    eq(F.market.orders[ids[i]].state,"delivery")
+    eq(F.market.ledger[ids[i]].qty,1)
+    eq(F.results[ids[i]],nil)
+    F.primary.scripts.OnClick(F.primary) -- accidental immediate press
+    fire(done,1600+i) -- duplicate server event
+    eq(#requests,i) eq(#F.market.journal,i)
+    eq(select(4,F.funds()),i*600)
+    eq(F.funds(),1000000-F.spent-i*600)
+    eq(#queries,before)
+  end
+  eq(F.spent,45000) eq(F.primary.action,"scan") eq(F.selected,nil)
+  fire("AUCTION_HOUSE_CLOSED")
+  -- A deliberately skipped offer stays skipped even after delayed price data.
+  ids,keys=serialScan(800,{10000,12000,15000,22000})
+  click("Überspringen") fire("ITEM_SEARCH_RESULTS_UPDATED",keys[1])
+  eq(F.selected,ids[2]) check(F.results[ids[1]].dismissed)
+  F.results[ids[3]].time=GetServerTime()-30
+  F.results[ids[4]].time=GetServerTime()-30
+  press("buy") fire(done,1802)
+  check(F.running) eq(F.primary.action,"wait")
+  tick() eq(queries[#queries],keys[3])
+  items[803]={} -- no longer available, continue with next price query only
+  fire("ITEM_SEARCH_RESULTS_UPDATED",keys[3])
+  tick() eq(queries[#queries],keys[4])
+  fire("ITEM_SEARCH_RESULTS_UPDATED",keys[4])
+  eq(F.selected,ids[4]) eq(F.primary.action,"buy") eq(#requests,4)
+  items[804][1].buyoutAmount=23000
+  press("buy") eq(#requests,4) check(F.running)
+  tick() fire("ITEM_SEARCH_RESULTS_UPDATED",keys[4])
+  eq(F.results[ids[4]].deal.cost,23000)
+  press("buy") eq(#requests,5) eq(requests[5].price,23000)
+  fire(done,1804) eq(F.primary.action,"scan") eq(F.purchased,2)
+  fire("AUCTION_HOUSE_CLOSED")
+  -- Cost plus both items' deposit reserves exceeds the capital by one copper.
+  F.cfg.capital=31199
+  ids,keys=serialScan(1000,{10000,20000})
+  press("buy") fire(done,2001)
+  eq(F.funds(),20599) eq(F.primary.action,"wait")
+  tick() F.primary.scripts.OnClick(F.primary) eq(#requests,6)
+  F.cfg.capital=31200 tick() eq(F.primary.action,"buy")
+  press("buy") eq(#requests,7)
+  local ledger=F.market
+  fire("AUCTION_HOUSE_CLOSED") fire("AUCTION_HOUSE_SHOW")
+  fire(done,2002) eq(ledger.ledger[ids[2]].qty,1)
+  eq(F.purchased,0) eq(F.primary.action,"scan")
+  eq(F.market,saved) eq(F.market.ledger[ids[2]],nil)
+  F.cfg.capital=1000000
+  fire("AUCTION_HOUSE_CLOSED")
+  -- Choosing a later page should not leave the button on an empty page.
+  ids,keys=serialScan(1200,{10000,11000,12000,13000,14000,15000,16000})
+  click(">") eq(F.selected,ids[7])
+  press("buy") eq(requests[8].id,2207)
+  fire(done,2207) eq(F.page,1) eq(F.selected,ids[1])
+  eq(F.primary.action,"buy")
+  press("buy") eq(requests[9].id,2201)
+  tick(15) eq(F.primary.action,"reset") eq(F.purchased,1)
+  check(not F.held(ids[1]))
+  press("reset") eq(F.purchased,0) eq(#requests,9)
+  fire("AUCTION_HOUSE_CLOSED")
+  F.market=saved
+  AH.PlaceBid=originalBuy
+end
+
 print("PASS",checks,"checks")

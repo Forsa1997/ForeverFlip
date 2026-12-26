@@ -153,13 +153,13 @@ local function action(tab)
       hint=not o.guid and "Nur bestätigen, wenn dies dein manuell abgeholtes Stück ist." or nil}
   end
   local r=F.results[F.selected]
-  if not r or not r.deal or F.held(F.selected) then return {kind="scan",msg="Grüne Ausrüstung scannen"} end
+  if not r or r.dismissed or not r.deal or F.held(F.selected) then return {kind="scan",msg="Grüne Ausrüstung scannen"} end
   local v,d=r.item,r.deal
   if GetServerTime()-v.seen>300 then return {kind="scan",msg="Markt neu scannen"} end
+  if F.funds()<d.cost+2*d.dep then return {kind="wait",msg="Zu wenig freies Gold"} end
   if r.pending or r.stale or not r.auctionID or GetServerTime()-r.time>=25 then
     return {kind="refresh",msg="Kaufpreis prüfen",id=v.id,name=v.name}
   end
-  if F.funds()<d.cost+2*d.dep then return {kind="wait",msg="Zu wenig freies Gold"} end
   return {kind="buy",r=r,auction=r.auctionID,id=v.id,name=v.name,price=d.cost,target=d.target}
 end
 local function token(a)
@@ -197,20 +197,25 @@ local function execute(tab)
   if token(a)~=offered or clock()<readyAt or (lastClick and clock()-lastClick<0.7) then return end
   if a.kind=="wait" then return end
   lastClick=clock()
-  if a.kind=="reset" then blocked=nil post=nil F.results={} F.selected=nil
+  if a.kind=="reset" then blocked=nil post=nil F.results={} F.selected=nil F.clearBuys()
   elseif a.kind=="back" then F.showDeals()
   elseif a.kind=="scan" then F.gear()
   elseif a.kind=="refresh" then F.start(a.id)
   elseif a.kind=="prepare" then a.o.guid=a.guid post=nil F.start(a.id,a.o)
   elseif a.kind=="buy" then
     if not AH.IsThrottledMessageSystemReady() then F.status="AH beschäftigt." return end
-    if not matchingAuction(a.r) then a.r.stale=true F.status="Angebot geändert · erneut prüfen." return end
+    if not matchingAuction(a.r) then
+      a.r.stale=true F.status="Angebot geändert · erneut prüfen."
+      if F.purchased>0 then F.start(a.id,nil,true) end
+      return
+    end
     a.quote=F.quote(a.r) a.owner=owner()
     local link=a.r.link
     if link and tonumber(link:match("item:(%d+)"))==a.r.item.key.itemID then
       a.name=link:match("%[(.-)%]") or a.name
     end
     if not a.owner then return end
+    a.results=F.results
     begin(a)
     AH.PlaceBid(a.auction,a.price)
   elseif a.kind=="post" or a.kind=="confirm" then
@@ -252,7 +257,6 @@ function F.tradeEvent(ev,arg)
   end
   local a=pending
   if ev=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
-    for _,r in pairs(F.results) do r.stale=true end
     if a and a.kind=="buy" and arg==a.auction then
       local m,v=a.market,a.r.item
       pending=nil
@@ -261,8 +265,17 @@ function F.tradeEvent(ev,arg)
       if not gain then blocked=err else
         m.orders[a.id]={id=a.id,key={itemID=v.key.itemID,itemLevel=v.key.itemLevel or 0,
           itemSuffix=v.key.itemSuffix or 0,battlePetSpeciesID=0},checkName=v.checkName,name=a.name,owner=a.owner,
-          cost=a.price,target=a.target,state="delivery",auction=a.auction}
-        F.results={} F.selected=nil say("Gekauft und gebucht · jetzt zum Briefkasten.")
+          cost=a.price,target=a.target,estimate=a.r.deal.dep,state="delivery",auction=a.auction}
+        say("Gekauft · "..a.name.." · "..F.money(a.price))
+        -- A late receipt still belongs in the original market ledger.
+        -- Never advance another session or a newly started scan.
+        if F.open and F.market==m and a.results==F.results and not F.mail then
+          F.results[a.id]=nil
+          F.selected=nil F.page=1 F.deferSell=true
+          F.purchased=(F.purchased or 0)+1
+          F.spent=(F.spent or 0)+a.price
+          F.continueBuys()
+        end
       end
     end
   elseif ev=="AUCTION_HOUSE_POST_ERROR" and a and (a.kind=="posting" or a.kind=="confirm") then

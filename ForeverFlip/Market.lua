@@ -38,5 +38,11 @@ function F.funds()
     bound=bound+p.cost
     earned=earned+p.earned
   end
-  return math.max(0,math.min(GetMoney(),capital+earned-bound)),earned,bound
+  -- Each unlisted purchase needs its own deposit allowance. A posted
+  -- auction has already debited the wallet and must not reserve it twice.
+  local reserve=0
+  for _,o in pairs(F.market.orders or {}) do
+    if o.state=="delivery" then reserve=reserve+2*(o.deposit or o.estimate or 0) end
+  end
+  return math.max(0,math.min(GetMoney(),capital+earned-bound)-reserve),earned,bound,reserve
 end

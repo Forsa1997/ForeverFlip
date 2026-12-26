@@ -117,12 +117,13 @@ local function listData()
       return tostring(a)<tostring(b)
     end)
   else
-    for id,r in pairs(F.results) do if r.deal and not r.dismissed then data[#data+1]=id end end
+    for id,r in pairs(F.results) do if r.deal and not r.dismissed and not F.held(id) then data[#data+1]=id end end
     local scores={}
-    local now=GetServerTime()
+    local now,free=GetServerTime(),F.funds()
     for _,id in ipairs(data) do
       local r=F.results[id]
-      scores[id]=(valid(r) and 16 or 0)+(r.ref and 1 or 0)-(F.risk(id,now) and 8 or 0)
+      local eligible=r.deal.cost+2*r.deal.dep<=free and now-r.item.seen<=300
+      scores[id]=(eligible and 32 or 0)+(valid(r) and 16 or 0)+(r.ref and 1 or 0)-(F.risk(id,now) and 8 or 0)
         +(F.special(r.item,r.deal) and 4 or 0)+(r.item and r.item.soldMedian and 2 or 0)
     end
     table.sort(data,function(a,b)
@@ -133,6 +134,23 @@ local function listData()
     end)
   end
   return data
+end
+-- Keep the same ranking as the visible list. Only a price query may be
+-- started here. A new purchase always needs a new, explicit button click.
+function F.continueBuys()
+  if review() or not F.open or F.mail or F.busy() or F.running or not win:IsShown() then return end
+  F.page=1
+  local data=listData()
+  F.selected=data[1]
+  local r=F.results[F.selected]
+  if not r then F.status="Einkauf fertig · Käufe am Briefkasten abholen." return end
+  if GetServerTime()-r.item.seen>300 then F.status="Marktvergleich abgelaufen · neu scannen." return end
+  if r.deal.cost+2*r.deal.dep>F.funds() then F.status="Budget erreicht · Käufe abholen." return end
+  F.status="Nächster Kauf · Gegenstand und Preis prüfen."
+  if not InCombatLockdown() and (not valid(r) or not r.auctionID or
+    not C_AuctionHouse.HasFullItemSearchResults(r.item.key)) then
+    F.start(F.selected,nil,true)
+  end
 end
 local headers={
   deals={"Gegenstand","Stufe","Kauf","Ziel","Gewinn*","ROI","Hinweis"},
@@ -204,6 +222,10 @@ function F.draw()
   if not review() and not F.running and not F.mail and #data==0 and F.diag and F.diag.gear then
     empty:SetText(table.concat(F.diagnosis(),"\n\n"))
   end
+  local shopping=not review() and not F.mail and F.open and F.purchased>0
+  if shopping and #data==0 and not F.running and not F.busy() then
+    empty:SetText("Einkauf abgeschlossen. Hole deine Gegenstände am Briefkasten ab.")
+  end
   local cfg=F.cfg
   limits:SetText(("Frei %s     Max. %s     Rendite ab %d%%     Stufe %d–%d     Zusatz: %s"):format(fmt(F.funds()),fmt(math.floor(cfg.budget/2)),cfg.roi,cfg.fromLevel or 0,cfg.toLevel or 60,cfg.suffix or "alle"))
   status:SetText(F.status)
@@ -233,6 +255,10 @@ function F.draw()
   local text,action,enabled=F.offer(tab)
   local pick=F.selected
   local r=pick and F.results[pick]
+  if shopping and #data==0 and action.kind=="scan" then
+    a=("%d gekauft für %s"):format(F.purchased,fmt(F.spent))
+    b="Jetzt zum Briefkasten oder einen weiteren Scan starten."
+  end
   if action.name then a=tint("1eff00",action.name) end
   if action.kind=="buy" or action.kind=="refresh" then
     local d=r.deal
@@ -264,6 +290,12 @@ function F.draw()
   local correction=tab=="ledger" and pos and pos.qty>0 and not F.busy() and not F.mail
   logButton:SetShown(correction or false) costButton:SetShown(correction or false)
   exportButton:SetShown(tab=="stats")
+  if shopping then
+    local _,_,_,reserve=F.funds()
+    subline:SetText(("%d gekauft für %s   ·   Kautionsreserve %s   ·   %d weitere Treffer"):format(F.purchased,fmt(F.spent),fmt(reserve),#data))
+  else
+    subline:SetText(tint(dim,"* Nach Gebühr, Preisabschlag und einer verlorenen Kaution. Jeder Klick bestätigt nur die angezeigte Aktion."))
+  end
   subline:SetShown(not review())
 end
 function F.build()
@@ -341,13 +373,14 @@ function F.build()
   skip=button(view,24,447,147,"Überspringen",function()
     if primary.action=="post" or primary.action=="prepare" then F.deferSell=true F.forgetPost()
     elseif F.results[F.selected] then F.results[F.selected].dismissed=true end
-    F.selected=nil F.draw()
+    F.selected=nil
+    if F.purchased>0 then F.continueBuys() end
+    F.draw()
   end)
   run=button(view,574,447,145,"Neuer Scan",function()
     if F.running then F.stop("Scan beendet.") else F.deferSell=true F.forgetPost() F.gear() end
   end)
   subline=label(view,33,480,675,"GameFontHighlightSmall","CENTER")
-  subline:SetText(tint(dim,"* Nach Gebühr, Preisabschlag und einer verlorenen Kaution. Jeder Klick bestätigt nur die angezeigte Aktion."))
   logButton=button(view,24,447,147,"Verkauf buchen",function() openForm(F.selected,true) end)
   costButton=button(view,574,447,145,"Kautionsverlust",function() openForm(F.selected,"fee") end)
   exportButton=button(view,574,447,145,"CSV kopieren",function() showExport(1) end)
@@ -480,7 +513,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
       if #rest>40 or rest:find("|",1,true) then F.say("Bitte nur den Namenszusatz als Text eingeben.") return end
       F.cfg.suffix=rest~="" and rest~="alle" and rest:lower() or nil
     end
-    if F.greens then F.results={} F.selected=nil F.page=1 end
+    if F.greens then F.clearBuys() F.results={} F.selected=nil F.page=1 end
     F.status="Filter gespeichert. Grüne Items neu scannen."
     F.say(F.status) F.draw()
   elseif cmd=="diagnose" then
@@ -500,7 +533,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
       F.say("Ungültiges Limit. /ff hilfe") return
     end
     if F.running then F.stop("Scan gestoppt.") end
-    F.cfg[k]=v F.selected=nil F.results={} F.status="Limit geändert. Bitte neu scannen."
+    F.clearBuys() F.cfg[k]=v F.selected=nil F.results={} F.status="Limit geändert. Bitte neu scannen."
     F.say(F.status) F.draw()
   elseif cmd=="kauf" or cmd=="verkauf" then
     local id,n,value=rest:match("^(%d+:%d+:%-?%d+)%s+(%d+)%s+(%S+)$")

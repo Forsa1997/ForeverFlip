@@ -1,4 +1,4 @@
-ForeverFlip 1.4.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.5.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
 ==============================================================
 
 Nur grüne Waffen und Rüstung mit Namenszusatz. Der große rote Knopf unten
@@ -37,8 +37,23 @@ Dein erster Flip
    etwas zu kaufen. „1 × kaufen für …“ gibt einen echten Sofortkauf für
    eine Auktion in Auftrag. Bei Erfolg erscheint die Buchung im Handelsbuch.
 
+   Nach der Serverbestätigung wählt das Addon den nächsten passenden
+   Treffer aus. Klicke für jeden gewünschten Kauf erneut auf den roten
+   Knopf. „Überspringen“ lässt den aktuellen Vorschlag bis zum nächsten
+   Scan aus. Bei einem veralteten Folgeangebot kann eine Preisabfrage
+   starten. Diese Abfrage löst keinen Kauf aus. Prüfe den Betrag erneut.
+   Du kannst jederzeit aufhören. Du musst die Liste nicht leerkaufen.
+
+   Unten siehst du die Zahl der bestätigten Käufe und die Ausgaben seit
+   dem letzten Scan sowie die Kautionsreserve und die übrigen Treffer.
+   Pro noch einzustellendem Stück mit bekannter Kaution bleiben zwei
+   Kautionen im Budget frei. Das gleiche Grunditem mit anderem Zusatz
+   ist möglich. Pro exakter Variante bleibt nur ein Stück gleichzeitig
+   offen, damit Post und Verkauf eindeutig bleiben.
+
 4. Gehe zum Briefkasten. Öffne ihn und hole den Kauf mit dem roten Knopf
-   ab. Es wird nur eine eindeutig zugeordnete Auktionssendung ohne Nachnahme
+   ab. Für jedes weitere Stück erneut klicken. Es wird jeweils nur eine
+   eindeutig zugeordnete Auktionssendung ohne Nachnahme
    verarbeitet. Bei unklarer Zuordnung die Post selbst öffnen. Wenn du das
    gekaufte Stück selbst abgeholt hast, kannst du am AH das passende Stück
    im Beutel zuordnen. Nur bestätigen, wenn es wirklich dein Flip ist.

@@ -5,6 +5,10 @@ local job, lastSend, nextTick = nil,-100,0
 F.results={}
 F.status="Öffne das Auktionshaus."
 F.running=false
+function F.clearBuys()
+  F.purchased,F.spent=0,0
+end
+F.clearBuys()
 function F.say(text) print("|cff6fe0c0ForeverFlip|r  "..text) end
 function F.name(id)
   if type(id)=="string" then
@@ -35,6 +39,7 @@ local function selectMarket(neutral)
   F.market=db.markets[key]
   F.market.orders=F.market.orders or {}
   F.greens=true
+  F.clearBuys()
   F.results={} F.diag=nil
   F.selected=nil
 end
@@ -85,7 +90,9 @@ local function advance(r)
       local z=job.diag
       msg=("%d Treffer · %d Varianten · %d geprüft · /ff diagnose"):format(z.hits,z.gear,z.details)
     elseif #job.list==1 then msg=r.deal and "Preis aktualisiert" or r.why end
+    local nextBuy=job.nextBuy
     stop(msg)
+    if nextBuy and not r.deal then F.continueBuys() end
   else
     job.phase,job.pages,job.deadline="send",0,GetTime()+16
     F.draw()
@@ -102,6 +109,7 @@ function F.gear()
   if job then stop("Scan gestoppt.") return end
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
   F.results={} F.selected=nil F.page=1
+  F.clearBuys()
   F.diag={rows=0,skip=0,missing=0,plain=0,numeric=0}
   job={diag=F.diag,retry={},pass=0,browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
   F.running=true F.status= "Suche nach grüner Ausrüstung …" F.draw()
@@ -175,7 +183,7 @@ local function gearReceive(key)
   if not key then return end
   local id=F.keyID(key)
   if not job then
-    if F.results[id] then
+    if F.results[id] and not F.results[id].dismissed and not F.held(id) then
       local v=F.results[id].item
       if v and AH.HasFullItemSearchResults(key) then
         local ok,r=pcall(F.checkGear,v)
@@ -199,12 +207,12 @@ local function gearReceive(key)
   local ok,r=pcall(F.checkGear,job.byID[id])
   if ok then advance(r) else F.say(tostring(r)) skip("Fehler in den Ausrüstungsdaten") end
 end
-function F.start(id,sale)
+function F.start(id,sale,nextBuy)
   if F.busy() or job or not F.open or InCombatLockdown() then return end
   local item=sale or (F.results[id] and F.results[id].item)
   if not item then return end
   if not sale then F.results[id].stale=true end
-  job={list={id},byID={[id]=item},sale=sale,i=1,phase="send",deadline=GetTime()+16,pages=0,failed=0}
+  job={nextBuy=nextBuy,list={id},byID={[id]=item},sale=sale,i=1,phase="send",deadline=GetTime()+16,pages=0,failed=0}
   F.running=true
   F.status=sale and "Prüfe Verkaufspreis …" or "Prüfe aktuellen Sofortkauf …"
   F.draw()
