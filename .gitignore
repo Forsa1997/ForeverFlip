@@ -1,0 +1,8 @@
+# Local game data and user exports
+WTF/
+SavedVariables/
+*.lua.bak
+*.csv
+*.log
+*.zip
+.DS_Store
