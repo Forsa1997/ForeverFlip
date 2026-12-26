@@ -1,6 +1,6 @@
 # ForeverFlip
 
-**Beta 1.7.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
+**Beta 1.8.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
@@ -10,6 +10,16 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 2. Aus dem entpackten Repository nur den inneren Ordner `ForeverFlip` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren. Die Datei `ForeverFlip.toc` muss direkt im Ordner `AddOns\ForeverFlip\` liegen.
 3. Bei einem Update den alten Addon-Ordner ersetzen und den WTF-Ordner beibehalten. Die bisherigen Buchungen bleiben erhalten.
 4. WoW starten, das Addon in der Charakterauswahl aktivieren und das Auktionshaus öffnen. Mit `/ff` oder `/foreverflip` lässt sich das Fenster ein- und ausblenden.
+
+## Vom Briefkasten ins Auktionshaus
+
+Öffne nach dem Abholen mit demselben Charakter den passenden Markt. Für einen bestätigten Kauf im Beutel erscheint die Verkaufsprüfung direkt am roten Knopf. **Verkaufen** oben oder `/ff verkaufen` öffnet die Beutelübersicht auch nach einem Scan. Dafür ist kein neuer Marktscan nötig. Der Wechsel beendet eine laufende Suche.
+
+1. Bei manueller Abholung den Namen und Zusatz kontrollieren und nur das eigene Stück zuordnen.
+2. Preis und Kaution prüfen lassen. Erst **8 h einstellen** erteilt den Auftrag. Eine Warnung kann einen weiteren Klick erfordern.
+3. Nach der AH-Bestätigung folgt das nächste Stück. **Später** überspringt nur ein Item. **Verkaufen** holt zurückgestellte Stücke wieder in die Auswahl.
+
+Bei fehlender Zuordnung zeigt `/ff diagnose` den Status je Kauf, auch ohne Scan. Verkäufe erfordern einen gespeicherten Auftrag. Bei fehlender Kaufbestätigung, bloßer Buchung im Handelsbuch oder mehreren identischen Stücken bitte im normalen AH prüfen. Ein Klick auf **Verkauf buchen** im Handelsbuch dient nur der Abrechnung eines bereits erfolgten Verkaufs.
 
 ## Schneller zum ersten Kauf
 

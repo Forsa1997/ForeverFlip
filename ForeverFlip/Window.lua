@@ -28,15 +28,26 @@ local fmt=F.coins
 local perpage=6
 local win,head,view,status,market,run,foot,details,explain,limits,primary,skip,empty,subline
 local rows={}
+local sellButton
 local audience
 local form,openForm,logButton,formData,costButton,exportButton,export,showExport,exportMarket
 local tab="deals"
 local function review() return tab~="deals" end
 function F.showDeals()
-  tab="deals" F.page=1 F.selected=nil F.deferSell=false
+  tab="deals" F.page=1 F.selected=nil F.resetSales()
+end
+local function sellView()
+  if F.busy() or F.mail or formData or exportMarket then return end
+  if not F.open then F.say("Öffne zuerst das Auktionshaus.") return end
+  if F.running then F.stop("Scan beendet.") end
+  F.showDeals()
+  F.salesOnly=true
+  F.status="Verkauf · Beutel und offene Käufe"
+  win:Show() F.draw()
 end
 local function changeTab(nextTab)
   if F.busy() or F.mail then return end
+  if nextTab=="deals" and F.salesOnly then F.salesOnly=false F.deferSell=true F.forgetPost() end
   tab=nextTab F.selected=nil F.page=1 F.draw()
 end
 local function valid(r)
@@ -202,7 +213,8 @@ function F.draw()
   if formData and (F.running or F.busy() or F.market~=formData.market or not win:IsShown()) then
     form:Hide() formData=nil
   end
-  local data=F.mail and {} or listData()
+  local selling=F.salesOnly and not review() and not F.mail and F.open
+  local data=(F.mail or selling) and {} or listData()
   local pages=math.max(1,math.ceil(#data/perpage))
   F.page=math.max(1,math.min(F.page or 1,pages))
   local start=(F.page-1)*perpage
@@ -232,7 +244,7 @@ function F.draw()
   if not review() and not F.running and not F.mail and #data==0 and F.diag and F.diag.gear then
     empty:SetText(table.concat(F.diagnosis(),"\n\n"))
   end
-  local shopping=not review() and not F.mail and F.open and F.purchased>0
+  local shopping=not selling and not review() and not F.mail and F.open and F.purchased>0
   if shopping and #data==0 and not F.running and not F.busy() then
     empty:SetText("Einkauf abgeschlossen. Hole deine Gegenstände am Briefkasten ab.")
   end
@@ -286,8 +298,9 @@ function F.draw()
   elseif action.kind=="expired" then b="Abgelaufen · Gegenstand abholen und die verlorene Kaution buchen."
   elseif action.kind=="collect" then b="Eingang "..fmt(action.money).." inkl. erstatteter Kaution. Bei Eingang automatisch buchen."
   elseif action.kind=="wait" and F.running and not F.busy() then
-    a=F.status b="Der Scan löst keine Käufe aus."
+    a=F.status b=selling and "Preis und Kaution werden geprüft." or "Der Scan löst keine Käufe aus."
   end
+  if selling and action.kind=="wait" and not F.running and not F.busy() then a="Verkauf · "..F.marketName end
   if action.hint then b=action.hint end
   local showFit=(action.kind=="buy" or action.kind=="refresh") and r and r.item
   audience:SetText(showFit and F.fitLabel(r.item) or "")
@@ -296,6 +309,20 @@ function F.draw()
   primary:SetEnabled(not not (enabled and not formData and not exportMarket))
   primary.action=action.kind
   local sale=action.kind=="post" or action.kind=="prepare"
+  primary.saleID=sale and action.id or nil
+  sellButton:SetEnabled(F.open and not F.mail and not F.busy() and not formData and not exportMarket or false)
+  if selling or (#data==0 and (sale or action.kind=="confirm")) then
+    for i,c in ipairs(head) do c:SetText(i==1 and "Verkauf" or "") end
+    foot:SetText("Beutel")
+    local lines=F.saleInfo()
+    local visible={}
+    for i=2,math.min(7,#lines) do visible[#visible+1]=lines[i] end
+    if #lines>7 then visible[#visible+1]="Alle Einträge mit /ff diagnose" end
+    empty:SetText(table.concat(visible,"\n\n"))
+    if not F.running and sale and F.status=="Auktionshaus geöffnet." then status:SetText("Verkauf · Beutelstück gefunden") end
+  elseif #data==0 and action.kind=="scan" and action.hint and not shopping then
+    empty:SetText(action.hint.."\n\nOben „Verkaufen“ wählen, um alle Käufe zu prüfen.")
+  end
   skip:SetShown(not review() and not F.mail and not F.busy() and (not F.running or F.streaming) and (sale or (r and r.deal)) and true or false)
   skip:SetText(sale and "Später" or "Überspringen")
   run:SetShown(not review() and not F.mail and not F.busy())
@@ -304,7 +331,9 @@ function F.draw()
   local correction=tab=="ledger" and pos and pos.qty>0 and not F.busy() and not F.mail
   logButton:SetShown(correction or false) costButton:SetShown(correction or false)
   exportButton:SetShown(tab=="stats")
-  if shopping then
+  if selling then
+    subline:SetText("„Später“ überspringt ein Stück. „Verkaufen“ prüft alle erneut. „Neuer Scan“ sucht Einkäufe.")
+  elseif shopping then
     local _,_,_,reserve=F.funds()
     subline:SetText(("%d gekauft für %s   ·   Kautionsreserve %s   ·   %d weitere Treffer"):format(F.purchased,fmt(F.spent),fmt(reserve),#data))
   else
@@ -337,6 +366,7 @@ function F.build()
   button(view,69,6,104,"Handel",function() changeTab("deals") end)
   button(view,178,6,118,"Handelsbuch",function() changeTab("ledger") end)
   button(view,301,6,115,"Auswertung",function() changeTab("stats") end)
+  sellButton=button(view,423,6,166,"Verkaufen",sellView)
   market=button(view,597,6,128,"Fraktion",F.switch)
   limits=label(view,23,42,695,"GameFontHighlightSmall")
   status=label(view,23,68,493,"GameFontNormal")
@@ -389,7 +419,7 @@ function F.build()
     if primary.action=="buy" then F.yieldForBuy() end
   end)
   skip=button(view,24,447,147,"Überspringen",function()
-    if primary.action=="post" or primary.action=="prepare" then F.deferSell=true F.forgetPost()
+    if primary.action=="post" or primary.action=="prepare" then F.later(primary.saleID) F.draw() return
     elseif F.results[F.selected] then F.results[F.selected].dismissed=true end
     F.selected=nil
     if F.purchased>0 then F.continueBuys() end
@@ -517,6 +547,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
   if cmd=="" then
     win:SetShown(not win:IsShown()) F.draw()
   elseif F.busy() then F.say("Eine Aktion läuft bereits.")
+  elseif cmd=="verkaufen" then sellView()
   elseif cmd=="scan" or cmd=="gear" or cmd=="gruen" then
     win:Show() F.showDeals() F.deferSell=true F.forgetPost() F.gear()
   elseif cmd=="suffix" or cmd=="stufe" then
@@ -535,6 +566,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
     F.status="Filter gespeichert. Grüne Items neu scannen."
     F.say(F.status) F.draw()
   elseif cmd=="diagnose" then
+    for _,line in ipairs(F.saleInfo()) do F.say(line) end
     for _,line in ipairs(F.diagnosis()) do if line~="" then F.say(line) end end
   elseif cmd=="export" then
     win:Show() showExport(1)
@@ -562,7 +594,7 @@ SlashCmdList.FOREVERFLIP=function(msg)
     local gain,err=F.record(F.market,id,q,total,cmd=="verkauf")
     F.say(err or "Manuell gebucht.") F.draw()
   else
-    F.say("/ff · /ff scan · /ff buch · /ff lernen · /ff export · /ff undo")
+    F.say("/ff · /ff scan · /ff verkaufen · /ff buch · /ff lernen · /ff export · /ff undo")
     F.say("/ff suffix Schattenzorn · /ff stufe 35 45 · Filter mit alle zurücksetzen")
     F.say("/ff kapital 100 · /ff budget 5 (Gold pro Stück) · /ff gewinn 20 · /ff roi 15 · /ff diagnose")
   end

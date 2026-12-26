@@ -35,7 +35,7 @@ function F.record(market,id,units,total,isSale,quote)
   local log=market.journal or {}
   local e={id=id,kind=kind,at=GetServerTime(),qty=units,amount=total,
     oldQty=p.qty,oldCost=p.cost,oldEarned=p.earned,created=not old,
-    name=F.name(id),version="1.7.0",cut=F.cut}
+    name=F.name(id),version="1.8.0",cut=F.cut}
   local gain=0
   if kind=="buy" then
     if quote then

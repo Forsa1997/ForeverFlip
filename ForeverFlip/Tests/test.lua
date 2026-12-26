@@ -813,4 +813,81 @@ do
   fire("AUCTION_HOUSE_CLOSED") F.market=original F.results={}
 end
 
+-- Two real offers after leaving the mailbox. The first bag event arrives
+-- while locked. The second item was collected with the standard mail UI.
+do
+  local original=ForeverFlipDB.markets[F.marketName]
+  local bank={ledger={},orders={},history={}}
+  ForeverFlipDB.markets[F.marketName]=bank F.market=bank
+  local send=AH.PostItem
+  local submitted={}
+  function AH.PostItem(x,duration,count,bid,price)
+    eq(duration,2) eq(count,1) eq(bid,nil) eq(price,51000)
+    submitted[#submitted+1]=x.guid
+    return false
+  end
+  local function order(n)
+    local k=AH.MakeItemKey(n,43,701)
+    local id=F.keyID(k)
+    local o={key=k,id=id,name="Probe"..n.." des Bären",state="delivery",cost=20000,target=51000,owner=buyer}
+    F.record(bank,id,1,o.cost,false)
+    bank.orders[id]=o
+    items[n]={}
+    return o,{k=AH.MakeItemKey(n,0,0),guid="bag"..n,quality=2,stackCount=1,itemID=n,
+      hyperlink="|cff1eff00|Hitem:"..n..":0:0:0:0:0:701:0|h["..o.name.."]|h|r"}
+  end
+  local a,x=order(8101)
+  local b,y=order(8102)
+  local function diag() return table.concat(F.saleInfo()," ") end
+  inventory={} mails={{kind="buyer",link=x.hyperlink,price=20000}}
+  fire("MAIL_SHOW") press("pickup")
+  x.isLocked=true inventory={x} mails={}
+  fire("BAG_UPDATE_DELAYED") check(F.busy()) eq(a.guid,nil)
+  fire("MAIL_CLOSED") x.isLocked=false tick(1) eq(a.guid,x.guid) check(not F.busy())
+  y.k=AH.MakeItemKey(8102,0,701)
+  inventory={x,y}
+  fire("AUCTION_HOUSE_SHOW") eq(F.primary.action,"prepare") eq(F.primary.saleID,a.id)
+  click("Später") eq(F.primary.saleID,b.id)
+  click("Später") eq(F.primary.action,"scan") check(diag():find("Zurückgestellt"))
+  cmd("scan") check(F.running)
+  click("Verkaufen") check(not F.running) eq(F.primary.saleID,a.id) eq(#submitted,0)
+  x.k=AH.MakeItemKey(8101,43,702)
+  tick() eq(F.primary.saleID,b.id) check(diag():find("Andere Variante"))
+  x.k=AH.MakeItemKey(8101,41,701)
+  tick() eq(F.primary.saleID,b.id)
+  x.k=nil
+  local good=x.hyperlink
+  x.hyperlink=good:gsub("701","902") tick() eq(F.primary.saleID,b.id)
+  x.hyperlink=good:gsub("Bären","Affen") tick() eq(F.primary.saleID,b.id)
+  x.hyperlink=good x.isBound=true tick() eq(F.primary.saleID,b.id) check(diag():find("gebunden"))
+  x.isBound=false x.quality=3 tick() eq(F.primary.saleID,b.id)
+  x.quality=2 x.guid="swapped" tick() eq(F.primary.saleID,b.id) check(diag():find("Stückkennung"))
+  x.guid=a.guid
+  inventory={x,y,x} tick() eq(F.primary.saleID,b.id) check(diag():find("identische"))
+  inventory={x,y} tick() eq(F.primary.saleID,a.id)
+  cmd("buch") cmd("verkaufen") eq(F.primary.saleID,a.id)
+  press("prepare") tick() fire("ITEM_SEARCH_RESULTS_UPDATED",a.key)
+  inventory={y,x} press("post") eq(#submitted,0) eq(F.primary.action,"prepare")
+  press("prepare") tick() fire("ITEM_SEARCH_RESULTS_UPDATED",a.key)
+  press("post") eq(#submitted,1) eq(submitted[1],x.guid)
+  inventory={y} fire("AUCTION_HOUSE_AUCTION_CREATED",8801)
+  eq(a.state,"listed") eq(F.primary.saleID,b.id) eq(b.guid,nil)
+  press("prepare") eq(b.guid,y.guid) tick() fire("ITEM_SEARCH_RESULTS_UPDATED",b.key)
+  press("post") eq(#submitted,2) eq(submitted[2],y.guid)
+  inventory={} fire("AUCTION_HOUSE_AUCTION_CREATED",8802)
+  eq(b.state,"listed") eq(F.primary.action,"wait") check(not F.primary.enabled)
+  check(diag():find("Bereits eingestellt"))
+  local c,z=order(8103)
+  check(diag():find("Post prüfen"))
+  c.owner="other" inventory={z} tick() eq(F.primary.action,"wait") check(diag():find("anderem Charakter"))
+  c.owner=buyer z.quality=nil
+  check(diag():find("Qualität"))
+  C_Item.GetItemQuality=function() return 2 end
+  tick() eq(F.primary.action,"prepare") C_Item.GetItemQuality=nil
+  inventory={} cmd("diagnose") click("Neuer Scan") check(F.running)
+  fire("AUCTION_HOUSE_CLOSED")
+  AH.PostItem=send
+  ForeverFlipDB.markets[F.marketName]=original F.market=original
+end
+
 print("PASS",checks,"checks")

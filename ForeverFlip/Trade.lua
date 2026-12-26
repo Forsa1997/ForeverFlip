@@ -18,7 +18,162 @@ function F.closeTrade()
   offered=nil post=nil blocked=nil
   if pending and pending.kind=="confirm" then pending=nil end
 end
+-- Build one index per inspection. Never reuse a previous click's bag data.
+local function bags()
+  local index={}
+  if not C_Container or not ItemLocation then return end
+  for bag=0,(NUM_BAG_SLOTS or 4) do
+    for slot=1,C_Container.GetContainerNumSlots(bag) do
+      local x=C_Container.GetContainerItemInfo(bag,slot)
+      if x and x.itemID then
+        local group=index[x.itemID] or {}
+        index[x.itemID]=group
+        group[#group+1]={bag=bag,slot=slot,x=x}
+      end
+    end
+  end
+  return index
+end
+local function variant(o,x,loc)
+  local ok,k=pcall(AH.GetItemKeyFromItem,loc)
+  if not ok then k=nil end
+  local link=x.hyperlink or (C_Item.GetItemLink and C_Item.GetItemLink(loc))
+  local wanted=o.key.itemSuffix or 0
+  local suffix=k and k.itemSuffix or 0
+  local level=k and k.itemLevel or 0
+  local tag=k and k.itemID and F.keyID(k) or "kein AH-Schlüssel"
+  if k and k.itemID~=o.key.itemID then return nil,tag end
+  if level>0 and (o.key.itemLevel or 0)>0 and level~=o.key.itemLevel then return false,tag end
+  if suffix~=0 and wanted~=0 and suffix~=wanted then return false,tag end
+  local sameName=F.linkMatches(o,link)
+  if o.checkName and not sameName then
+    if link then return false,tag end
+    return nil,tag
+  end
+  local linked=link and tonumber(link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+):"))
+  if linked and linked~=0 and wanted~=0 and linked~=wanted then return false,tag end
+  if k and F.keyID(k)==o.id and (wanted~=0 or o.checkName) then return true,tag end
+  -- Some locations have a zero level or an incomplete key. Only restore
+  -- missing fields from the actual item's link, never compare by base ID alone.
+  if not link then return nil,tag end
+  if not sameName then return false,tag end
+  if wanted~=0 and (suffix==wanted or linked==wanted) then return true,tag end
+  if wanted==0 and o.checkName and suffix==0 and (not linked or linked==0) then return true,tag end
+  return nil,tag
+end
+local function bagItem(o,index,beforePickup)
+  index=index or bags()
+  if not index then return nil,"Beuteldaten nicht verfügbar" end
+  local found,guid,where,why,unclear
+  for _,entry in ipairs(index[o.key.itemID] or {}) do
+    local x=entry.x
+    local loc=ItemLocation:CreateFromBagAndSlot(entry.bag,entry.slot)
+    local matches,tag=variant(o,x,loc)
+    if beforePickup and matches~=false then return true end
+    if matches then
+      if found then return nil,"Mehrere identische Stücke im Beutel" end
+      if x.isLocked then return nil,"Stück ist noch gesperrt" end
+      if x.isBound then return nil,"Stück ist gebunden" end
+      local quality=x.quality or (C_Item.GetItemQuality and C_Item.GetItemQuality(loc))
+      if not quality then return nil,"Qualität wird geladen" end
+      if quality~=2 or x.stackCount~=1 then return nil,"Kein einzelnes grünes Stück" end
+      found=loc guid=C_Item.GetItemGUID(loc)
+      where=entry.bag..":"..entry.slot
+    elseif matches==nil then unclear="Variante unklar · Beutel "..tag
+    else why="Andere Variante · Beutel "..tag end
+  end
+  if unclear then return nil,unclear end
+  if not found then return nil,why or "Nicht im Beutel · Post prüfen" end
+  if not guid or guid=="" then return nil,"Stückkennung wird geladen" end
+  if o.state~="listed" and o.guid and o.guid~=guid then return nil,"Andere Stückkennung" end
+  return found,guid,where
+end
+local postponed={}
+function F.resetSales()
+  postponed={} F.salesOnly=false F.deferSell=false post=nil offered=nil
+end
+function F.later(id)
+  if id then postponed[id]=true end
+  post=nil offered=nil
+end
+local function inspect(all)
+  local index,first,firstGuid,firstSlot,reason
+  local lines,ids={},{}
+  for id in pairs(F.market.orders) do ids[#ids+1]=id end
+  table.sort(ids)
+  local function add(o,msg)
+    if all then
+      local line=o.name.." ["..o.id.."] · "..msg
+      if o==first then table.insert(lines,1,line) else lines[#lines+1]=line end
+    end
+  end
+  for _,id in ipairs(ids) do
+    local o=F.market.orders[id]
+    local msg
+    if not tracked(o) then
+      msg=o.owner~=owner() and "Kauf auf anderem Charakter" or "Handelsbuch prüfen"
+    elseif o.state=="listed" then msg="Bereits eingestellt · AH oder Post prüfen"
+    elseif o.state=="delivery" then
+      index=index or bags()
+      local loc,guid,where=bagItem(o,index)
+      if postponed[id] then msg="Zurückgestellt · oben Verkaufen wählen"
+      elseif loc then
+        msg=o.guid and "Im Beutel · Preis prüfen" or "Im Beutel · Zuordnung bestätigen"
+        if not first then first,firstGuid,firstSlot=o,guid,where end
+        if not all then return first,firstGuid,firstSlot end
+      else msg=guid end
+      reason=reason or (o.name.." · "..msg)
+    else msg="Unbekannter Auftragsstatus" end
+    add(o,msg)
+  end
+  if all or not reason then
+    for id,p in pairs(F.market.ledger) do
+      if p.qty>0 and not F.market.orders[id] then
+        local msg=F.name(id).." · Buchung ohne Verkaufsauftrag"
+        reason=reason or msg
+        if all then lines[#lines+1]=msg end
+      end
+    end
+  end
+  if not first and not reason then
+    for name,m in pairs(ForeverFlipDB.markets) do
+      if m~=F.market then
+        for _,o in pairs(m.orders or {}) do
+          if o.owner==owner() and o.state=="delivery" then
+            reason="Offener Kauf in "..name.." · Markt prüfen"
+            break
+          end
+        end
+      end
+    end
+  end
+  if not first and not reason and ids[1] then
+    local o=F.market.orders[ids[1]]
+    reason=o.owner~=owner() and "Kauf auf anderem Charakter" or
+      (o.state=="listed" and "Bereits eingestellt · AH oder Post prüfen" or "Handelsbuch prüfen")
+  end
+  return first,firstGuid,firstSlot,reason,lines
+end
+function F.saleInfo()
+  local ok,result,_,_,reason,lines=pcall(inspect,true)
+  if not ok then return {"Verkauf · "..F.marketName,"Beutelprüfung fehlgeschlagen · "..tostring(result)} end
+  table.insert(lines,1,"Verkauf · "..F.marketName..(F.deferSell and " · pausiert, oben Verkaufen wählen" or ""))
+  if #lines==1 then lines[2]=reason or "Kein offener Kauf · Handelsbuch und Markt prüfen" end
+  return lines
+end
+local function finishPickup(a)
+  local loc,guid=bagItem(a.o)
+  if not loc then return end
+  pending=nil
+  if a.kind=="expired" and a.dep>0 then F.record(a.market,a.id,0,a.dep,"fee") end
+  a.o.guid=guid a.o.state="delivery"
+  say("Im Beutel · im AH den Verkauf prüfen.")
+end
 function F.expirePending()
+  if pending and (pending.kind=="pickup" or pending.kind=="expired") and clock()>=(pending.retryAt or 0) then
+    pending.retryAt=clock()+0.25
+    pcall(finishPickup,pending)
+  end
   if pending and pending.untilTime<clock() then
     local p=pending
     pending=nil post=nil offered=nil
@@ -28,38 +183,11 @@ function F.expirePending()
     say(blocked)
   end
 end
-local function bagItem(o)
-  if not C_Container or not ItemLocation then return end
-  local found,guid
-  for bag=0,(NUM_BAG_SLOTS or 4) do
-    for slot=1,C_Container.GetContainerNumSlots(bag) do
-      local x=C_Container.GetContainerItemInfo(bag,slot)
-      if x and x.itemID==o.key.itemID then
-        local loc=ItemLocation:CreateFromBagAndSlot(bag,slot)
-        local k=AH.GetItemKeyFromItem(loc)
-        if not k then return nil end
-        if F.keyID(k)==o.id then
-          if o.checkName and not F.linkMatches(o,x.hyperlink) then return nil end
-          if found or x.isLocked or x.isBound or x.quality~=2 or x.stackCount~=1 then return nil end
-          found=loc guid=C_Item.GetItemGUID(loc)
-        end
-      end
-    end
-  end
-  if found and guid and (o.state=="listed" or not o.guid or guid==o.guid) then return found,guid end
-end
-local function bagOrder()
-  for _,o in pairs(F.market.orders) do
-    if tracked(o) and o.state=="delivery" then
-      local loc,guid=bagItem(o)
-      if loc then return o,guid end
-    end
-  end
-end
 local function postQuote(o)
-  local loc,guid=bagItem(o)
-  if not loc or not tracked(o) or o.state~="delivery" then return nil,"Stück nicht eindeutig im Beutel." end
-  if not AH.IsSellItemValid(loc,false) or AH.GetAvailablePostCount(loc)<1 then return nil,"Verkauf aktuell gesperrt." end
+  local loc,guid,where=bagItem(o)
+  if not loc then return nil,guid end
+  if not tracked(o) or o.state~="delivery" then return nil,"Stück nicht eindeutig im Beutel." end
+  if not AH.IsSellItemValid(loc,false) or (AH.GetAvailablePostCount(loc) or 0)<1 then return nil,"Verkauf aktuell gesperrt." end
   if not AH.HasFullItemSearchResults(o.key) then return nil,"Vergleich unvollständig." end
   local price=o.target
   local tick=AH.SupportsCopperValues and not AH.SupportsCopperValues() and 100 or 1
@@ -76,9 +204,9 @@ local function postQuote(o)
   local losses=s and s.open and s.open.fees or 0
   local net=math.floor(price*(100-F.cut)/100)-o.cost-dep-losses
   if price<100 or net<F.cfg.profit or net*100<o.cost*F.cfg.roi then
-    return nil,"Preis zu niedrig. Später prüfen oder selbst einstellen."
+    return nil,"Preis zu niedrig · erwartet "..F.money(net).." · „Später“ für das nächste Stück"
   end
-  return {kind="post",o=o,id=o.id,name=o.name,price=price,dep=dep,net=net,guid=guid,loc=loc,at=clock()}
+  return {kind="post",o=o,id=o.id,name=o.name,price=price,dep=dep,net=net,guid=guid,where=where,loc=loc,at=clock()}
 end
 function F.preparePost(o)
   local msg
@@ -156,15 +284,18 @@ local function action(tab)
   if not F.open then return {kind="wait",msg="Auktionshaus öffnen"} end
   if tab~="deals" then return {kind="back",msg="Zum Handel"} end
   if not F.running and post and tracked(post.o) and post.o.state=="delivery" and clock()-post.at<30 then return post end
-  local o,guid
-  if not F.running and not F.deferSell then o,guid=bagOrder() end
+  local o,guid,where,reason
+  if not F.running and not F.deferSell then o,guid,where,reason=inspect() end
   if o then
-    return {kind="prepare",o=o,id=o.id,guid=guid,name=o.name,
+    return {kind="prepare",o=o,id=o.id,guid=guid,where=where,name=o.name,
       msg=o.guid and "Verkauf prüfen" or "Beutelstück zuordnen und prüfen",
       hint=not o.guid and "Nur bestätigen, wenn dies dein manuell abgeholtes Stück ist." or nil}
   end
+  if F.salesOnly then
+    return {kind="wait",msg="Kein Stück verkaufsbereit",hint=reason or "Kein offener Kauf · Handelsbuch und Markt prüfen"}
+  end
   local r=F.results[F.selected]
-  if not r or r.dismissed or not r.deal or F.held(F.selected) then return {kind="scan",msg="Grüne Ausrüstung scannen"} end
+  if not r or r.dismissed or not r.deal or F.held(F.selected) then return {kind="scan",msg="Grüne Ausrüstung scannen",hint=reason} end
   local v,d=r.item,r.deal
   if GetServerTime()-v.seen>300 then return {kind="scan",msg="Markt neu scannen"} end
   if F.funds()<d.cost+2*d.dep then return {kind="wait",msg="Zu wenig freies Gold"} end
@@ -175,7 +306,7 @@ local function action(tab)
 end
 local function token(a)
   local t={a.kind,F.marketName,a.id or "",a.name or "",a.price or 0,a.target or 0,a.auction or 0,
-    a.dep or 0,a.guid or "",a.index or 0,a.money or 0,a.subject or "",a.link or ""}
+    a.dep or 0,a.guid or "",a.where or "",a.index or 0,a.money or 0,a.subject or "",a.link or ""}
   return table.concat(t,"/")
 end
 local function resolve(tab)
@@ -234,15 +365,15 @@ local function execute(tab)
     AH.PlaceBid(a.auction,a.price)
   elseif a.kind=="post" or a.kind=="confirm" then
     if not AH.IsThrottledMessageSystemReady() then F.status="AH beschäftigt." return end
-    local checked=postQuote(a.o)
+    local checked,why=postQuote(a.o)
     if checked then checked.kind=a.kind end
     if not checked or token(checked)~=token(a) then
       if a.kind=="confirm" and AH.CancelSell then AH.CancelSell() end
-      pending=nil post=nil F.status="Verkaufsdaten geändert. Erneut prüfen." return
+      pending=nil post=nil F.status=why or "Verkaufsdaten geändert. Erneut prüfen." return
     end
     local confirm=a.kind=="confirm"
     a.kind="posting" begin(a)
-    if confirm then AH.ConfirmPostItem(a.loc,2,1,nil,a.price)
+    if confirm then AH.ConfirmPostItem(checked.loc,2,1,nil,a.price)
     else
       local warning=AH.PostItem(checked.loc,2,1,nil,a.price)
       if warning and pending==a then a.loc=checked.loc a.kind="confirm" a.untilTime=clock()+25 end
@@ -250,7 +381,8 @@ local function execute(tab)
   elseif a.kind=="collect" then
     a.before=GetMoney() begin(a) TakeInboxMoney(a.index)
   elseif a.kind=="pickup" or a.kind=="expired" then
-    if bagItem(a.o) then blocked="Identisches Stück im Beutel. Post manuell prüfen." return end
+    local index=bags()
+    if not index or bagItem(a.o,index,true) then blocked="Beutel nicht eindeutig. Post manuell prüfen." return end
     begin(a) TakeInboxItem(a.index,1)
   end
 end
@@ -313,13 +445,7 @@ function F.tradeEvent(ev,arg)
       if gain then say("Erlös gebucht · "..F.money(a.price)) else blocked=err end
     end
   elseif a and (a.kind=="expired" or a.kind=="pickup") and ev=="BAG_UPDATE_DELAYED" then
-    local loc,guid=bagItem(a.o)
-    if loc then
-      pending=nil
-      if a.kind=="expired" and a.dep>0 then F.record(a.market,a.id,0,a.dep,"fee") end
-      a.o.guid=guid a.o.state="delivery"
-      say("Im Beutel · im AH den Verkauf prüfen.")
-    end
+    pcall(finishPickup,a)
   elseif ev~="MAIL_INBOX_UPDATE" then return false end
   if F.window:IsShown() then F.draw() end
   return true

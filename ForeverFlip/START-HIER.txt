@@ -1,4 +1,4 @@
-ForeverFlip 1.7.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.8.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
 ==============================================================
 
 Grüne Ausrüstung mit Zusatz sowie grüne Zauberstäbe. Der rote Knopf unten
@@ -65,7 +65,17 @@ Dein erster Flip
    Sofortkaufpreis für acht Stunden. „8 h einstellen“ führt die Auktion aus.
    Eine zusätzliche Bestätigung im Spiel kann nötig sein. Keine weiteren
    Auktionen parallel einstellen. Ist der Preis inzwischen zu niedrig,
-   später nochmals prüfen. Über „Später“ gelangst du zur Suche.
+   später nochmals prüfen. Nach der Bestätigung folgt das nächste Stück.
+   Mit „Später“ überspringst du nur einen Kauf. „Neuer Scan“ sucht Einkäufe.
+
+   Falls du nur „Scannen“ siehst, wähle oben „Verkaufen“ oder gib
+   /ff verkaufen ein. Das beendet die laufende Suche und prüft erneut
+   alle offenen Aufträge, auch zurückgestellte und früher abgeholte
+   Stücke. Dazu ist kein neuer Scan nötig. /ff diagnose gibt den Status
+   für jeden Auftrag im Chat aus. Prüfe Charakter, Markt und Handelsbuch.
+   Ohne bestätigten Auftrag oder bei mehreren identischen Stücken musst
+   du das Item im normalen AH prüfen. „Verkauf buchen“ im Handelsbuch
+   erfasst den bereits erzielten Erlös und erstellt keine Auktion.
 
 6. Nach dem Verkauf den Briefkasten am selben Charakter öffnen. Bestätige
    die Abholung des Erlöses. Das Addon prüft die Rechnung und den Geldeingang.
@@ -246,7 +256,8 @@ Auswertung und Befehle
 
 /ff oder /foreverflip      Fenster ein- oder ausblenden
 /ff scan                   Nur grüne Varianten scannen
-/ff diagnose               Letzten Scan aufschlüsseln
+/ff verkaufen              Offene Käufe im Beutel prüfen
+/ff diagnose               Verkaufsstatus und letzten Scan anzeigen
 /ff suffix Schattenzorn    Zusatz in der Sprache des Spiels eingrenzen
 /ff stufe 35 45            Benötigte Stufe einschränken
 /ff suffix alle            Namensfilter entfernen

@@ -74,6 +74,7 @@ local function selectMarket(neutral)
   F.neutral=neutral
   F.cut=neutral and 15 or 5
   local key=GetRealmName().."/"..(neutral and "Blackwater" or faction)
+  F.resetSales()
   F.marketName=key
   local db=ForeverFlipDB
   db.markets[key]=db.markets[key] or {history={},ledger={}}
@@ -161,6 +162,7 @@ function F.gear()
   if F.busy() then return end
   if job then stop("Scan gestoppt.") return end
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
+  F.salesOnly=false F.forgetPost()
   F.results={} F.selected=nil F.page=1
   F.clearBuys()
   nextTick=0 nextPaint=0
@@ -265,7 +267,8 @@ local function gearReceive(key)
   end
   if job.sale then
     local ok,msg=pcall(F.preparePost,job.sale)
-    stop(ok and msg or "Verkaufsprüfung fehlgeschlagen.")
+    if not ok then F.say(tostring(msg)) end
+    stop(ok and msg or "Verkaufsprüfung fehlgeschlagen · siehe Chat")
     return
   end
   local ok,r=pcall(F.checkGear,job.byID[id])
@@ -373,7 +376,7 @@ frame:SetScript("OnEvent",function(_,ev,arg)
     F.open=true
     selectMarket(guessNeutral())
     F.showDeals()
-    stop("Markt prüfen und Grüne Items scannen.")
+    stop("Auktionshaus geöffnet.")
     F.window:Show()
     F.draw()
   elseif ev=="AUCTION_HOUSE_CLOSED" then
