@@ -1,4 +1,4 @@
-ForeverFlip 1.3.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.4.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
 ==============================================================
 
 Nur grüne Waffen und Rüstung mit Namenszusatz. Der große rote Knopf unten
@@ -56,6 +56,27 @@ Dein erster Flip
    erkannten abgelaufenen Auktion bucht es beim Abholen den Kautionsverlust
    und ermöglicht eine neue Prüfung im AH.
 
+Wenn der Scan leer bleibt
+-------------------------
+
+Bei null Treffern steht die Aufschlüsselung im Fenster. /ff diagnose gibt
+sie im Chat aus. AH-Zeilen zählt die Listeneinträge des Auktionshauses,
+Varianten die verwendbaren grünen Waffen und Rüstungen mit Zusatz.
+Bei null AH-Zeilen fragt ForeverFlip noch einmal ohne Klassenfilter ab.
+Fehlende Gegenstandsdaten werden bis zu dreimal nachgeladen. Bei „Nur
+Nummer“ fehlt der lesbare Zusatz. Profile sind erkannte Namen oder Werte.
+„Über Limit“ betrifft den Einkaufspreis, „Kapital“ das verfügbare Gold
+einschließlich Kautionsreserve. „Marge“ zählt zu wenig Gewinn oder Rendite.
+„Ohne Preisbasis“ bedeutet, dass es keine geeignete Vergleichsgruppe gibt.
+„Geprüft“ zählt Detailabfragen einschließlich fehlgeschlagener Prüfungen.
+Ein Screenshot der Diagnose hilft bei der Fehlersuche.
+
+Beim ersten Update auf 1.4 wird ein gespeicherter Wert von 35 auf 15 %
+gesetzt. Andere eigene Renditewerte bleiben erhalten. Bei 1 Gold Einkauf
+sind durch die Mindestgrenze von 20 Silber effektiv 20 % notwendig.
+Bei 2 Gold Einkauf sind 15 % ausreichend. Beide Grenzen gelten nach Kosten.
+Mit /ff roi 35 lässt sich die alte Schwelle wieder einstellen.
+
 Bei Fragen oder Fehlern
 -----------------------
 
@@ -84,11 +105,49 @@ die letzte Buchung des Marktes zurück. Das macht keinen Kauf rückgängig.
 Preisvergleich
 --------------
 
-Die Vorauswahl vergleicht denselben Namenszusatz, Platz und dieselbe
-Unterklasse bei maximal vier Stufen Unterschied in benötigter Stufe und
-Itemlevel. Ohne lesbaren Namenszusatz zählt die genaue Suffixnummer.
-Andere Zusätze auf demselben Grunditem dienen lediglich als Hinweis darauf,
-dass jemand eine besondere Variante zum üblichen Preis eingestellt hat.
+Gleicher Platz und gleiche Unterklasse, höchstens vier Stufen Unterschied
+bei Itemlevel und benötigter Stufe. Die Prüfung nutzt den Namenszusatz oder
+ein gleiches Attributprofil. Sie wertet deutsche und englische Namen sowie
+verfügbare Werte im Gegenstandslink aus. Bei messbar schwächeren Werten
+sinkt der Vergleichspreis anteilig. Eine fehlende Kennung erfordert einen
+passenden vollständigen Namen im Link. Gemischte Namen bleiben gesperrt.
+
+Preisquellen
+------------
+
+Markt / Verkäufe   Der günstigste Preis von mindestens drei anderen
+passenden Grunditems oder der untere Median eigener Nettoerlöse aus
+mindestens drei ähnlichen Einzelabschlüssen. Bei beiden Quellen gewinnt
+der niedrigere Wert. Abschlag 15 %.
+
+Attribut   Auch ein oder zwei andere Grunditems mit passendem Profil
+können herangezogen werden. Abschlag 30 % bei einem, 20 % bei zwei.
+Identisch   Ein zweiter Sofortkauf derselben Variante kann als Vergleich
+für erkannte Profile dienen. Abschlag 30 %. Ohne Vergleich kein Kauf.
+
+Faktor   Startwerte nach Auctioneer Salary (4:29 und 9:47 im Video).
+Ein Faktor gilt nur für die entsprechende Rüstungsart. Als Basis dient
+der untere Median der günstigsten Preise anderer Zusätze des Grunditems.
+Bekannte teure Varianten werden vorab durch ihren Video-Faktor geteilt.
+Ein Vergleich mit mindestens drei anderen Grunditems am gleichen Platz
+und ähnlicher Stufe kann die Basis ersetzen oder nach oben begrenzen.
+Einkauf und gleicher Bonus werden aus der Basis ausgeschlossen.
+
+Positive Aufschläge zählen anfangs zur Hälfte, maximal 3× Gesamtfaktor.
+Beispiel für Stoff mit Schattenzorn bei einem Basispreis von 1 Gold und
+zwei anderen Zusätzen ergeben sich aus 10,5× zunächst 3×, dann 20 % Abschlag und
+Preisschritt. Ziel knapp 2,40 Gold vor Gebühren. Ist nur ein Vergleich
+vorhanden, beträgt der Abschlag 30 %. Die Abschläge für Schutz und
+Willenskraft gelten in voller Höhe. Waffen haben keinen Tabellenwert.
+
+Die eigene Lernkurve nutzt den gebuchten Erlös ohne Kaution, rechnet
+die AH-Gebühr zurück und teilt durch die beim Kauf gespeicherte Basis.
+Pro Markt, Rüstungsart und Profil zählen bis zu 20 passende Einzelabschlüsse
+der letzten 60 Tage, einschließlich Verlusten. Ab drei fließt der untere
+Median mit 3/8 Gewicht ein. Ab acht zählt nur der eigene Faktor, maximal 5×.
+Bei Abschlüssen ohne gespeicherte Basis entfällt dieses Lernen. Alte
+Buchungen mit Vergleichsgruppe bleiben für den direkten Preisvergleich
+nutzbar. Ein Angebot allein zählt niemals als Verkauf.
 
 „Zusatz“ erfordert zwei weitere verschiedene Zusätze am selben Grunditem
 mit gleicher Stufe und gleichem Itemlevel. Der Kaufpreis darf höchstens
@@ -96,21 +155,13 @@ mit gleicher Stufe und gleichem Itemlevel. Der Kaufpreis darf höchstens
 Zusatzes muss mindestens 50 % darüber liegen. Das ist ein Hinweis auf
 einen möglichen Preisfehler. Es ist kein Nachweis echter Nachfrage.
 
-Die Preisbasis ist das niedrigste Angebot von mindestens drei anderen
-passenden Grunditems. Alternativ können mindestens drei eigene Abschlüsse
-derselben Gruppe verwendet werden. Dafür zählen bis zu 20 Einzelkäufe mit
-Abschluss in den letzten 60 Tagen, einschließlich Verlustgeschäften.
-Der untere Median der tatsächlichen Nettoerlöse dient als vorsichtige
-Preisobergrenze. Alte Datensätze ohne Vergleichsgruppe, mehrere Käufe
-im selben offenen Bestand und Buchungen ohne Scan liefern diese Basis
-nicht. Günstigere Angebote, ein zweites identisches Stück oder der
-Median früherer Tiefstpreise können das Ziel zusätzlich begrenzen.
+Ein günstigeres direktes Vergleichsstück, ein zweites identisches Angebot
+oder der Median früherer Tiefstpreise kann das Ziel weiter senken.
 Die Historie nimmt den niedrigsten beobachteten Preis je 30 Minuten,
 maximal sieben Tage. Erst drei frühere Fenster liefern einen Median.
 
-Das Ziel liegt nach einem Preisschritt und 15 % Abschlag unter der
-Vergleichsbasis. Der geschätzte Gewinn zieht Gebühr, Kaufpreis und eine
-verlorene 8-Stunden-Kaution ab. Die Erstschätzung der Kaution nutzt
+Der geschätzte Gewinn zieht Gebühr, Kaufpreis und eine verlorene
+8-Stunden-Kaution ab. Die Erstschätzung der Kaution nutzt
 20 % des Händlerwerts, am neutralen AH 100 %, jeweils mindestens 1 Silber.
 Beim Einstellen wird die Kaution über den Client abgefragt. Das Addon
 senkt das Preisziel bei billigerer Konkurrenz höchstens bis zur gesetzten
@@ -126,13 +177,14 @@ Auswertung und Befehle
 
 /ff oder /foreverflip      Fenster ein- oder ausblenden
 /ff scan                   Nur grüne Varianten scannen
+/ff diagnose               Letzten Scan aufschlüsseln
 /ff suffix Schattenzorn    Zusatz in der Sprache des Spiels eingrenzen
 /ff stufe 35 45            Benötigte Stufe einschränken
 /ff suffix alle            Namensfilter entfernen
 /ff stufe alle             Stufenfilter entfernen
 /ff kapital 100            Anfangskapital in Gold pro Markt
 /ff budget 5               Höchstpreis in Gold pro Stück
-/ff roi 35                 Mindestrendite in Prozent, mindestens 35
+/ff roi 15                 Mindestrendite in Prozent
 /ff gewinn 20              Mindestgewinn in Silber
 /ff buch                   Bestand und Korrekturen
 /ff lernen                 Ergebnis, Quote und Zeit bis zum Abschluss

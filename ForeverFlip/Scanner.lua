@@ -35,7 +35,7 @@ local function selectMarket(neutral)
   F.market=db.markets[key]
   F.market.orders=F.market.orders or {}
   F.greens=true
-  F.results={}
+  F.results={} F.diag=nil
   F.selected=nil
 end
 local function stop(msg)
@@ -53,15 +53,38 @@ function F.switch()
   F.status="Markt gewechselt. Bitte neu scannen."
   F.draw()
 end
+function F.diagnosis()
+  local z=F.diag
+  if not z then return {"Noch kein Scan in diesem Markt."} end
+  return {
+    ("AH-Zeilen %d   ·   Daten fehlen %d   ·   Ohne Zusatz %d   ·   Sonstige %d"):format(z.rows,z.missing,z.plain,z.skip),
+    ("Varianten %d   ·   Profile %d   ·   Nur Nummer %d   ·   Über Limit %d"):format(z.gear or 0,z.profiles or 0,z.numeric,z.over or 0),
+    ("Filter / Bestand %d   ·   Ohne Preisbasis %d   ·   Marge %d   ·   Kapital %d"):format(z.filters or 0,z.noRef or 0,z.margin or 0,z.funds or 0),
+    ("Kandidaten %d   ·   Geprüft %d   ·   Verworfen %d   ·   Fehler %d   ·   Treffer %d"):format(z.candidates or 0,z.details or 0,z.rejected or 0,z.failed or 0,z.hits or 0),
+    z.reason or ""
+  }
+end
 local function advance(r)
   local id=job.list[job.i]
   r.time=GetServerTime()
   F.results[id]=r
+  if job.diag then
+    local z=job.diag
+    z.details=z.details+1
+    if r.deal then z.hits=z.hits+1
+    else
+      if r.failed then z.failed=z.failed+1 else z.rejected=z.rejected+1 end
+      z.reason=r.why
+    end
+  end
   if r.failed then job.failed=job.failed+1 end
   job.i=job.i+1
   if job.i>#job.list then
     local msg=("Fertig · %d geprüft · %d übersprungen"):format(#job.list-job.failed,job.failed)
-    if #job.list==1 then msg=r.deal and "Preis aktualisiert" or r.why end
+    if job.diag then
+      local z=job.diag
+      msg=("%d Treffer · %d Varianten · %d geprüft · /ff diagnose"):format(z.hits,z.gear,z.details)
+    elseif #job.list==1 then msg=r.deal and "Preis aktualisiert" or r.why end
     stop(msg)
   else
     job.phase,job.pages,job.deadline="send",0,GetTime()+16
@@ -79,7 +102,8 @@ function F.gear()
   if job then stop("Scan gestoppt.") return end
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
   F.results={} F.selected=nil F.page=1
-  job={browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
+  F.diag={rows=0,skip=0,missing=0,plain=0,numeric=0}
+  job={diag=F.diag,retry={},pass=0,browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
   F.running=true F.status= "Suche nach grüner Ausrüstung …" F.draw()
 end
 local function browseReceive()
@@ -89,6 +113,12 @@ local function browseReceive()
     return
   end
   job.rows=AH.GetBrowseResults()
+  if #job.rows==0 and not job.wide then
+    job.wide=true job.phase="send" job.pages=0 job.deadline=GetTime()+16
+    F.status="Keine AH-Zeilen · prüfe grüne Qualität ohne Klassenfilter" F.draw()
+    return
+  end
+  job.diag.rows=#job.rows
   job.pos=1 job.phase="load" job.deadline=GetTime()+120
 end
 local function browsePump(now)
@@ -98,17 +128,28 @@ local function browsePump(now)
       local row=job.rows[i]
       if job.phase=="load" then
         if row.itemKey then C_Item.GetItemInfo(row.itemKey.itemID) end
-      else F.collect(job,row) end
+      else
+        local why=F.collect(job,row)
+        if why=="missing" and job.pass<3 then
+          job.retry[#job.retry+1]=row
+        elseif why=="ok" then
+          if job.byID[F.keyID(row.itemKey)].suffix:sub(1,1)=="#" then job.diag.numeric=job.diag.numeric+1 end
+        else job.diag[why]=job.diag[why]+1 end
+      end
     end
     job.pos=job.pos+200
     if job.pos>#job.rows then
       if job.phase=="load" then
         job.phase="collect" job.pos=1 job.delay=now+1.5
         F.status="Vergleiche "..#job.rows.." Varianten …" F.draw()
+      elseif #job.retry>0 then
+        job.rows,job.retry,job.pos=job.retry,{},1
+        job.pass=job.pass+1 job.delay=now+job.pass
+        F.status=("Lade %d Gegenstände nach · %d/3"):format(#job.rows,job.pass) F.draw()
       else
         local list=F.shortlist(job)
-        if #list==0 then stop("Keine passenden Angebote unter "..#job.rows.." Varianten.") return end
-        job={list=list,byID=job.byID,phase="send",i=1,pages=0,failed=0,deadline=now+16}
+        if #list==0 then stop("0 Treffer · "..job.diag.gear.." Varianten · /ff diagnose") return end
+        job={diag=job.diag,list=list,byID=job.byID,phase="send",i=1,pages=0,failed=0,deadline=now+16}
         F.status="Prüfe Sofortkäufe …" F.draw()
       end
     end
@@ -127,7 +168,7 @@ local function browsePump(now)
     AH.SendBrowseQuery({searchString="",minLevel=0,maxLevel=0,
       sorts={{sortOrder=Enum.AuctionHouseSortOrder.Price,reverseSort=false}},
       filters= {Enum.AuctionHouseFilter.UncommonQuality},
-      itemClassFilters= {{classID=2},{classID=4}}})
+      itemClassFilters=job.wide and {} or {{classID=2},{classID=4}}})
   end
 end
 local function gearReceive(key)
@@ -220,6 +261,12 @@ frame:SetScript("OnEvent",function(_,ev,arg)
     ForeverFlipDB=ForeverFlipDB or {markets={},cfg={}}
     local db=ForeverFlipDB
     for k,v in pairs(F.defaults) do if not db.cfg[k] then db.cfg[k]=v end end
+    -- 1.3 enforced 35 even when the saved setting was 15.
+    -- Keep custom limits, migrate the previously advertised default.
+    if not db.roi14 then
+      if db.cfg.roi==35 then db.cfg.roi=15 end
+      db.roi14=true
+    end
     F.cfg=db.cfg
   elseif ev=="PLAYER_LOGIN" then
     selectMarket(false)

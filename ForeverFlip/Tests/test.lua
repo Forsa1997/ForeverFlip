@@ -61,7 +61,7 @@ function AH.SendBrowseQuery(q)
   if #q.itemClassFilters==2 then
     eq(q.filters[1],6) eq(#q.filters,1)
     eq(q.itemClassFilters[1].classID,2) eq(q.itemClassFilters[2].classID,4)
-  else eq(#q.itemClassFilters,1) eq(q.itemClassFilters[1].classID,1) end
+  else eq(#q.itemClassFilters,0) eq(q.filters[1],6) end
 end
 function AH.HasFullBrowseResults() return full end
 function AH.RequestMoreBrowseResults() more=more+1 return false end
@@ -309,10 +309,157 @@ for i=1,2000 do
     check(not own and not other and variant==key)
     eq(x.cost,pay) eq(x.qty,1) check(x.cost<=50000)
     eq(x.target,math.floor((limit-1)*85/100))
-    check(x.net>=2000 and x.roi>=35)
+    check(x.net>=2000 and x.roi>=15)
     eq(x.net,x.target-math.ceil(x.target*5/100)-pay-300)
   end
 end
 check(validCount>200)
+
+-- Independently check all 44 cells, including the blanks and both names
+-- in the last row of the chart. No armor premium may leak into weapons.
+local names={
+  {"of Shadow Wrath","des Schattenzorns",105,0,0,0},
+  {"of Magic","der Magie",53,0,0,0},
+  {"of Healing","der Heilung",41,17,16,20},
+  {"of Frozen Wrath","des frostigen Zorns",38,0,0,0},
+  {"of the Knight","des Ritters",0,0,20,32},
+  {"of Holy Wrath","des heiligen Zorns",0,0,28,31},
+  {"of the Bear","des Bären",0,14,31,20},
+  {"of the Tiger","des Tigers",0,25,21,19},
+  {"of the Monkey","des Affen",0,22,12,0},
+  {"of Protection","des Schutzes",9,6,8,9},
+  {"of Spirit","der Willenskraft",9,6,8,9}
+}
+for _,row in ipairs(names) do
+  for sub=1,4 do
+    local id,x=F.profile(row[1],nil,4,sub)
+    local de,y=F.profile(row[2],nil,4,sub)
+    check(id and id==de) eq(x,y) eq((x or 0)*10,row[sub+2])
+    eq(select(2,F.profile(row[1],nil,2,sub)),nil)
+  end
+end
+function C_Item.GetItemStats(l)
+  if l=="special" then return {ITEM_MOD_DAMAGE_DONE_SHADOW_SHORT=17} end
+  if l=="fail" then error("item not loaded") end
+  return {ITEM_MOD_AGILITY_SHORT=7,ITEM_MOD_STAMINA_SHORT=9}
+end
+local id,weight,amount=F.profile("#123","x",4,2)
+eq(id,"monkey") eq(weight,2.2) eq(amount,16)
+eq(F.profile("#123","fail",4,1),nil)
+eq(F.profile("#124","special",4,1),"shadow")
+C_Item.GetItemStats=nil
+local oldM=F.market
+F.market={ledger={},history={},orders={}}
+local function row(id,suffix,price,n)
+  return {itemKey=AH.MakeItemKey(id,43,suffix),minPrice=price,totalQuantity=n or 1}
+end
+local function model(rows)
+  local s={byID={},groups={},diag={}}
+  for _,r in ipairs(rows) do F.collect(s,r) end
+  F.results={}
+  local l=F.shortlist(s)
+  return s,l
+end
+function AH.GetItemKeyInfo(k)
+  local suffix=({[111]="des Schattenzorns",[112]="des Wals",[113]="der Willenskraft",[114]="der Heilung"})[k.itemSuffix]
+  if k.itemSuffix==919 then return {quality=2,itemName="Test"..k.itemID} end
+  if suffix then return {quality=2,itemName="Test"..k.itemID.." "..suffix} end
+  return orig(k)
+end
+local target=row(201,111,10000)
+local tID=F.keyID(target.itemKey)
+local one=row(201,112,10100)
+local two=row(201,113,12000)
+local s,l=model({target,one,two})
+eq(l[1],tID)
+local example=s.byID[tID]
+eq(example.model,"Faktor") eq(example.factor,3) eq(example.basis,10100)
+eq(example.anchor,30300) eq(example.peers,0)
+items[201]={{itemKey=target.itemKey,auctionID=301,quantity=1,buyoutAmount=10000}}
+local quote=F.checkGear(example)
+eq(quote.deal.target,24239) eq(quote.deal.net,12727)
+local q=F.quote(quote)
+eq(q.basis,10100) eq(q.factor,3)
+s,l=model({target,one}) eq(l[1],tID) eq(s.byID[tID].discount,70)
+s,l=model({target}) eq(#l,0) eq(s.diag.noRef,1)
+s,l=model({target,row(202,111,32000)}) eq(l[1],tID) eq(s.byID[tID].model,"Attribut")
+s,l=model({target,row(202,111,11000)}) eq(#l,0)
+s,l=model({target,row(202,112,11000),row(203,112,10200),row(204,112,10800)})
+eq(l[1],tID) eq(s.byID[tID].source,"Vergleichsgruppe")
+s,l=model({target,row(202,111,12000),one,two}) eq(F.results[tID],nil)
+s,l=model({row(201,111,10000,2)}) eq(l[1],tID)
+eq(F.checkGear(s.byID[tID]).deal,nil)
+items[201][2]={itemKey=target.itemKey,auctionID=302,quantity=1,buyoutAmount=31000}
+check(F.checkGear(s.byID[tID]).deal)
+items[201][2].buyoutAmount=10100
+eq(F.checkGear(s.byID[tID]).deal,nil)
+items[201][2]=nil
+-- Full-name reconstruction must not accept a differently named auction.
+local originalInfo=C_Item.GetItemInfo
+function C_Item.GetItemInfo(k)
+  if type(k)=="string" then return "Test201","|Hitem:201:0|h[Test201 des Schattenzorns]|h" end
+  return originalInfo(k)
+end
+local raw=row(201,919,10000)
+s,l=model({raw,one,two})
+local resolved=s.byID[F.keyID(raw.itemKey)]
+eq(resolved.profile,"shadow") check(resolved.checkName)
+items[201][1].itemKey=raw.itemKey
+items[201][1].itemLink="|Hitem:201:0|h[Test201 des Wals]|h"
+eq(F.checkGear(resolved).deal,nil)
+items[201][1].itemLink="|Hitem:201:0|h[Test201 des Schattenzorns]|h"
+check(F.checkGear(resolved).deal)
+C_Item.GetItemInfo=originalInfo
+-- Lower median, no made-up sales, own outcomes replace the initial
+-- estimate after eight independent flips. Undo and age must remove samples.
+for i=1,8 do
+  local code=(300+i)..":44:112"
+  eq(F.record(F.market,code,1,10000,false,q),0)
+  check(F.record(F.market,code,1,i==1 and 0 or i==2 and 900000 or 19190,true))
+  local f,n=F.multiplier(example,GetServerTime())
+  eq(n,i)
+  if i<=2 then eq(f,3) elseif i==8 then eq(f,2) else check(f<3 and f>2) end
+end
+eq(select(2,F.multiplier(example,GetServerTime()+61*86400)),0)
+check(F.undo(F.market)) eq(select(2,F.multiplier(example,GetServerTime())),7)
+F.market=oldM
+AH.GetItemKeyInfo=orig
+-- The actual purchase gate honors 15%, the absolute minimum and custom limits.
+eq(F.cfg.roi,15)
+local testKey=AH.MakeItemKey(499,43,123)
+local testV={id=F.keyID(testKey),key=testKey,anchor=29091,seen=GetServerTime(),vendor=1500,peers=3}
+items[499]={{itemKey=testKey,quantity=1,auctionID=202,buyoutAmount=20000}}
+eq(F.checkGear(testV).deal.roi,15)
+cmd("roi 35") eq(F.checkGear(testV).deal,nil)
+cmd("roi 15") check(F.checkGear(testV).deal)
+testV.anchor=28855 eq(F.checkGear(testV).deal,nil)
+testV.anchor=2001 items[499][1].buyoutAmount=1000
+eq(F.checkGear(testV).deal,nil)
+-- Empty query, wider retry, delayed cache, then a confirmed sparse-market deal.
+local oldBrowse=browse
+browse={}
+fire("AUCTION_HOUSE_SHOW")
+cmd("scan") tick() fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick()
+eq(#lastBrowse.itemClassFilters,0)
+browse={oldBrowse[1],oldBrowse[2]}
+items[1]={{itemKey=key,auctionID=901,buyoutAmount=20000,quantity=1}}
+local unloaded=true
+function C_Item.GetItemInfo(k)
+  if unloaded and k==1 then return nil end
+  return originalInfo(k)
+end
+fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick() tick(1.7)
+check(F.running) check(F.status:find("Lade"))
+unloaded=false tick(1.2) tick() fire("ITEM_SEARCH_RESULTS_UPDATED",key)
+eq(F.diag.gear,2) eq(F.diag.missing,0) eq(F.diag.hits,1)
+eq(F.results[gid].item.model,"Attribut")
+eq(F.primary.action,"buy")
+eq(buys,2)
+browse={oldBrowse[1]} unloaded=true
+cmd("scan") tick() fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick() tick(1.7) tick(1.1) tick(2.1) tick(3.1)
+eq(F.diag.missing,1) eq(F.diag.gear,0) eq(F.primary.action,"scan")
+cmd("diagnose") check(not F.running)
+C_Item.GetItemInfo=originalInfo
+fire("AUCTION_HOUSE_CLOSED")
 
 print("PASS",checks,"checks")

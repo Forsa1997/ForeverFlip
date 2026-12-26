@@ -79,6 +79,14 @@ local function tooltip(b)
         local v=r.item
         GameTooltip:AddLine(("Stufe %d  ·  Itemlevel %d  ·  %d Vergleiche"):format(v.req,v.level,v.peers),1,1,1)
         do
+          if v.points then GameTooltip:AddLine("Attributpunkte der Kombination: "..v.points,0.6,1,0.8) end
+          if v.seed then
+            GameTooltip:AddLine(("Video-Faktor für diese Rüstungsart: %.1fx"):format(v.seed),1,0.85,0.5)
+          end
+          if v.factor then
+            GameTooltip:AddLine(("%s: %s × %.2f · %d eigene Verkäufe"):format(v.source,fmt(v.basis),v.factor,v.factorSales),1,0.9,0.6)
+          end
+          GameTooltip:AddLine(("Preisquelle: %s · Abschlag %d%%"):format(v.model or "Markt",100-(v.discount or 85)),1,1,1)
           GameTooltip:AddLine("Zusatz: "..v.suffix.."  ·  Schlüssel "..v.id,0.5,1,0.52)
           if v.normal then
             GameTooltip:AddLine("Andere Zusätze auf demselben Item, Median: "..fmt(v.normal),1,1,1)
@@ -150,6 +158,7 @@ local function cells(id)
   local badge=not valid(r) and tint(red,"Prüfen") or (r.ref and tint(teal,"Verlauf") or tint(gold,"Vorläufig"))
   local green=r.item
   if green and valid(r) then
+    if green.model then badge=tint(gold,green.model) end
     if r.item.soldMedian then badge=tint(teal,"Verkäufe") end
     if F.special(r.item,d) then badge=tint("89f690","Zusatz") end
   end
@@ -192,8 +201,11 @@ function F.draw()
   empty:SetShown(#data==0)
   empty:SetText(F.mail and "Eigene Auktionspost wird unten zur Bestätigung angezeigt." or F.running and "Auktionen werden verglichen …" or (review() and "Noch keine Buchungen."
     or "Keine Treffer. Starte unten den Scan für grüne Ausrüstung."))
+  if not review() and not F.running and not F.mail and #data==0 and F.diag and F.diag.gear then
+    empty:SetText(table.concat(F.diagnosis(),"\n\n"))
+  end
   local cfg=F.cfg
-  limits:SetText(("Frei %s     Max. %s     Rendite ab %d%%     Stufe %d–%d     Zusatz: %s"):format(fmt(F.funds()),fmt(math.floor(cfg.budget/2)),math.max(cfg.roi,35),cfg.fromLevel or 0,cfg.toLevel or 60,cfg.suffix or "alle"))
+  limits:SetText(("Frei %s     Max. %s     Rendite ab %d%%     Stufe %d–%d     Zusatz: %s"):format(fmt(F.funds()),fmt(math.floor(cfg.budget/2)),cfg.roi,cfg.fromLevel or 0,cfg.toLevel or 60,cfg.suffix or "alle"))
   status:SetText(F.status)
   market:SetText((F.neutral and "Neutral" or "Fraktion").."  "..F.cut.."%")
   foot:SetText(#data.." Einträge    "..F.page.." / "..pages)
@@ -226,6 +238,13 @@ function F.draw()
     local d=r.deal
     b="Ziel "..fmt(d.target).."   ·   Erwartet +"..fmt(d.net).."   ·   Nach 3 Fehlversuchen "..fmt(d.net-2*d.dep)
     if F.risk(pick,GetServerTime()) then b=tint(red,"Vorsicht  ·  "..F.risk(pick,GetServerTime())) end
+    if r.item.model=="Faktor" then
+      local v=r.item
+      b=("Schätzung  ·  %s × %.2f  ·  %d%% Abschlag  ·  Gewinn +%s"):format(fmt(v.basis),v.factor,100-v.discount,fmt(d.net))
+      if F.risk(pick,GetServerTime()) then b=tint(red,"Vorsicht  ·  "..F.risk(pick,GetServerTime())) end
+    elseif r.item.model=="Attribut" or r.item.model=="Identisch" then
+      if not F.risk(pick,GetServerTime()) then b="Wenige Vergleiche  ·  "..b end
+    end
   elseif action.kind=="prepare" then b="Im Beutel · Preis und Kaution für 8 Stunden prüfen."
   elseif action.kind=="pickup" then b="Gekauft für "..fmt(action.o.cost).."   ·   Danach zum Auktionshaus."
   elseif action.kind=="expired" then b="Abgelaufen · Gegenstand abholen und die verlorene Kaution buchen."
@@ -295,7 +314,7 @@ function F.build()
   local header=CreateFrame("Frame",nil,view)
   header:SetSize(712,24) header:SetPoint("TOPLEFT",16,-92)
   head=cols(header,6,"GameFontNormalSmall")
-  empty=label(view,36,218,672,"GameFontHighlight","CENTER")
+  empty=label(view,36,182,672,"GameFontHighlight","CENTER")
   for i=1,perpage do
     local b=CreateFrame("Button",nil,view)
     rows[i]=b b:SetSize(712,40) b:SetPoint("TOPLEFT",16,-118-(i-1)*41)
@@ -464,6 +483,8 @@ SlashCmdList.FOREVERFLIP=function(msg)
     if F.greens then F.results={} F.selected=nil F.page=1 end
     F.status="Filter gespeichert. Grüne Items neu scannen."
     F.say(F.status) F.draw()
+  elseif cmd=="diagnose" then
+    for _,line in ipairs(F.diagnosis()) do if line~="" then F.say(line) end end
   elseif cmd=="export" then
     win:Show() showExport(1)
   elseif cmd=="undo" then
@@ -492,6 +513,6 @@ SlashCmdList.FOREVERFLIP=function(msg)
   else
     F.say("/ff · /ff scan · /ff buch · /ff lernen · /ff export · /ff undo")
     F.say("/ff suffix Schattenzorn · /ff stufe 35 45 · Filter mit alle zurücksetzen")
-    F.say("/ff kapital 100 · /ff budget 5 (Gold pro Stück) · /ff gewinn 20 · /ff roi 35")
+    F.say("/ff kapital 100 · /ff budget 5 (Gold pro Stück) · /ff gewinn 20 · /ff roi 15 · /ff diagnose")
   end
 end

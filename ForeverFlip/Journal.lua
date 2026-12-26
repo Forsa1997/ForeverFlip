@@ -1,6 +1,6 @@
 local _,F=...
 local floor,max,min=math.floor,math.max,math.min
-local cachedMarket,stats,greenSales
+local cachedMarket,stats,greenSales,ratios
 local function reset() cachedMarket=nil end
 
 -- Copy the model output at the time the booking dialog opens. Do not retain
@@ -11,7 +11,8 @@ function F.quote(r)
   return {scan=r.time,ref=r.ref,samples=r.samples or 0,low=r.low,planQty=d.qty,
     planCost=d.cost,target=d.target,fee=d.fees,deposit=d.dep,forecast=d.net,
     ask=d.ask,depth=d.depth,roi=d.roi,stale=r.stale and 1 or 0,
-    category="gear",
+    category="gear",profile=v.profile,profileKey=v.profileKey,points=v.points,
+    basis=v.basis,source=v.source,model=v.model,seed=v.seed,factor=v.factor,factorSales=v.factorSales,
     suffix=v and not v.bag and v.suffix or nil, level=v and v.level,
     group=v and not v.bag and v.group or nil, required=v and v.req,
     siblings=v and v.normal, learned=v and v.soldMedian, completed=v and v.soldCount,
@@ -34,7 +35,7 @@ function F.record(market,id,units,total,isSale,quote)
   local log=market.journal or {}
   local e={id=id,kind=kind,at=GetServerTime(),qty=units,amount=total,
     oldQty=p.qty,oldCost=p.cost,oldEarned=p.earned,created=not old,
-    name=F.name(id),version="1.3.0",cut=F.cut}
+    name=F.name(id),version="1.4.0",cut=F.cut}
   local gain=0
   if kind=="buy" then
     if quote then
@@ -82,7 +83,7 @@ end
 -- A cycle starts at zero stock and ends when the last unit is booked out.
 -- Rebuys and partial sales never create duplicate learning observations.
 local function rebuild(m)
-  stats={} greenSales={}
+  stats={} greenSales={} ratios={}
   for id,p in pairs(m.ledger) do
     stats[id]={n=0,wins=0,profit=0,cost=0,seconds=0,compared=0,delta=0,
       recent={},stock=p.qty}
@@ -99,6 +100,7 @@ local function rebuild(m)
       if e.kind=="buy" then
         if c.spent==0 and e.category=="gear" and e.qty==1 and e.group then
           c.group,c.level,c.req=e.group,e.level,e.required
+          c.profileKey,c.basis=e.profileKey,e.basis
         else
           c.group=nil
         end
@@ -114,6 +116,12 @@ local function rebuild(m)
             local sales=greenSales[c.group] or {}
             greenSales[c.group]=sales
             sales[#sales+1]=c
+            if c.profileKey and c.basis and c.basis>0 and e.kind=="sell" and e.qty==1 then
+              local t=ratios[c.profileKey] or {}
+              ratios[c.profileKey]=t
+              -- Convert a net payout back to an approximate gross price.
+              t[#t+1]={at=e.at,value=e.amount*100/((100-e.cut)*c.basis)}
+            end
           end
           s.n=s.n+1
           s.wins=s.wins+(c.net>0 and 1 or 0)
@@ -133,6 +141,25 @@ local function rebuild(m)
     end
   end
   cachedMarket=m
+end
+-- Blend the lower median of our own completed sales into the initial
+-- estimate. A single high resale cannot raise it. Zero receipts count.
+function F.multiplier(v,now)
+  if cachedMarket~=F.market then rebuild(F.market) end
+  local t=ratios[v.profileKey] or {}
+  local values={}
+  for i=#t,1,-1 do
+    if t[i].at<=now and now-t[i].at<=60*86400 then
+      values[#values+1]=t[i].value
+      if #values==20 then break end
+    end
+  end
+  local n=#values
+  local initial=v.seed<1 and v.seed or min(3,1+(v.seed-1)*0.5)
+  if n<3 then return initial,n end
+  table.sort(values)
+  local weight=min(n/8,1)
+  return initial*(1-weight)+min(5,values[math.ceil(n/2)])*weight,n
 end
 function F.stats(id)
   if cachedMarket~=F.market then rebuild(F.market) end
@@ -185,10 +212,11 @@ end
 local columns={"version","at","id","name","kind","qty","amount","gain","oldQty","oldCost",
   "afterQty","afterCost","cut","category","suffix","level","scan","stale","ref","samples","low",
   "planQty","planCost","target","fee","deposit","forecast","expected","ask","depth","roi",
-  "budget","minProfit","minROI","maxQty","group","required","siblings","learned","completed"}
+  "budget","minProfit","minROI","maxQty","group","required","siblings","learned","completed",
+  "profile","profileKey","points","basis","source","model","seed","factor","factorSales"}
 local function field(x)
   if x==nil then return "" end
-  if type(x)=="number" then return ("%.0f"):format(x) end
+  if type(x)=="number" then return x==floor(x) and ("%.0f"):format(x) or ("%.3f"):format(x) end
   local raw=tostring(x):gsub("[%c|]"," ")
   if raw:match("^%s*[-=+@]") then raw="'"..raw end
   return '"'..raw:gsub('"','""')..'"'

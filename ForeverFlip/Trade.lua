@@ -38,6 +38,7 @@ local function bagItem(o)
         local k=AH.GetItemKeyFromItem(loc)
         if not k then return nil end
         if F.keyID(k)==o.id then
+          if o.checkName and not F.linkMatches(o,x.hyperlink) then return nil end
           if found or x.isLocked or x.isBound or x.quality~=2 or x.stackCount~=1 then return nil end
           found=loc guid=C_Item.GetItemGUID(loc)
         end
@@ -73,7 +74,7 @@ local function postQuote(o)
   local s=F.stats(o.id)
   local losses=s and s.open and s.open.fees or 0
   local net=math.floor(price*(100-F.cut)/100)-o.cost-dep-losses
-  if price<100 or net<F.cfg.profit or net*100<o.cost*math.max(F.cfg.roi,35) then
+  if price<100 or net<F.cfg.profit or net*100<o.cost*F.cfg.roi then
     return nil,"Preis zu niedrig. Später prüfen oder selbst einstellen."
   end
   return {kind="post",o=o,id=o.id,name=o.name,price=price,dep=dep,net=net,guid=guid,loc=loc,at=clock()}
@@ -126,7 +127,7 @@ local function matchingAuction(r)
   local v=r.item
   if F.held(v.id) or not r.auctionID or not AH.HasFullItemSearchResults(v.key) then return end
   local info=AH.GetItemKeyInfo(v.key,false)
-  if not info or info.quality~=2 or info.isCommodity or (v.key.itemSuffix or 0)==0 then return end
+  if not info or info.quality~=2 or info.isCommodity or ((v.key.itemSuffix or 0)==0 and not v.checkName) then return end
   local new=F.checkGear(v)
   return new.deal and new.auctionID==r.auctionID and new.deal.cost==r.deal.cost and
     new.deal.target==r.deal.target and new.deal.qty==1
@@ -259,7 +260,7 @@ function F.tradeEvent(ev,arg)
       local gain,err=F.record(m,a.id,1,a.price,false,a.quote)
       if not gain then blocked=err else
         m.orders[a.id]={id=a.id,key={itemID=v.key.itemID,itemLevel=v.key.itemLevel or 0,
-          itemSuffix=v.key.itemSuffix,battlePetSpeciesID=0},name=a.name,owner=a.owner,
+          itemSuffix=v.key.itemSuffix or 0,battlePetSpeciesID=0},checkName=v.checkName,name=a.name,owner=a.owner,
           cost=a.price,target=a.target,state="delivery",auction=a.auction}
         F.results={} F.selected=nil say("Gekauft und gebucht · jetzt zum Briefkasten.")
       end

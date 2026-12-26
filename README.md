@@ -1,6 +1,6 @@
 # ForeverFlip
 
-**Beta 1.3.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Rüstung und Waffen mit zufälligem Namenszusatz, die sich im selben Auktionshaus weiterverkaufen lassen könnten.
+**Beta 1.4.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Rüstung und Waffen mit zufälligem Namenszusatz, die sich im selben Auktionshaus weiterverkaufen lassen könnten.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
@@ -23,9 +23,18 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 
 Das Addon bewegt deinen Charakter nicht. Du öffnest Auktionshaus und Briefkasten selbst. Prüfe vor dem Kauf den Gegenstand und den Markt. Über „Überspringen“ gehst du zum nächsten Vorschlag. Bei einer Warnung kann WoW eine zusätzliche Bestätigung verlangen. Prüfe in diesem Fall auch den Dialog des Spiels. Benutze während eines Scans oder einer Aktion keine anderen Auktions- oder Postfunktionen.
 
+## Was ein Suffix wert sein kann
+
+Ausgangspunkt ist [Auctioneer Salary, 4:29](https://www.youtube.com/watch?v=HNIcYHuO3I0&t=269s). Der Autor beschreibt [bei 9:47](https://www.youtube.com/watch?v=HNIcYHuO3I0&t=587s), wie er aus bezahlten Preisen Faktoren ableitet. Die Tabelle stammt aus seinem damaligen Markt. Die Abschläge, Grenzwerte und Lernregeln sind eigene Annahmen für ForeverFlip.
+
+- Bei drei direkten Vergleichsitems oder drei eigenen vergleichbaren Abschlüssen haben deren Preise Vorrang.
+- Auch ein einzelnes ähnliches Angebot, ein zweites identisches Stück oder andere Zusätze desselben Grunditems können jetzt für eine Schätzung reichen. Ohne Preisbasis gibt es keine Kaufempfehlung.
+- Die Tabelle in [Suffix.lua](ForeverFlip/Suffix.lua) unterscheidet Stoff, Leder, schwere Rüstung und Platte. Für Waffen gelten keine Rüstungsfaktoren. Der erste Zuschlag ist halbiert und der Startfaktor auf 3× begrenzt. Ab drei geeigneten Verkäufen fließt der eigene Median ein. Ab acht ersetzt er den Startfaktor, gedeckelt auf 5×.
+- Bewege die Maus auf ein Angebot, um Quelle, Abschlag und gegebenenfalls den Faktor zu sehen. Bei null Treffern siehst du die Zähler direkt im Fenster. `/ff diagnose` zeigt sie im Chat.
+
 ## Preise und Handelsbuch
 
-Die Voreinstellung beträgt 100 Gold Startkapital pro Markt, höchstens 5 Gold pro Stück, mindestens 35 % erwartete Rendite und 20 Silber kalkulierter Gewinn. Eine verlorene Kaution ist eingerechnet. Angebote garantieren keinen Verkauf. Bei knappen Vergleichsdaten können eigene abgeschlossene Flips als Preisgrenze dienen.
+Die Voreinstellung beträgt 100 Gold Startkapital pro Markt, höchstens 5 Gold pro Stück, mindestens 15 % erwartete Rendite und 20 Silber kalkulierter Gewinn. Eine verlorene Kaution ist eingerechnet. Angebote garantieren keinen Verkauf. Bei knappen Vergleichsdaten können eigene abgeschlossene Flips als Preisgrenze dienen.
 
 Eindeutig bestätigte Käufe und abgeholte Erlöse werden im Handelsbuch erfasst. Eine fehlende oder nicht eindeutig zuordenbare Bestätigung erfordert manuelle Kontrolle. Bei einem Timeout vor einem weiteren Klick immer zuerst Beutel, Post und eigene Auktionen prüfen. Die Hilfe mit allen Befehlen und Grenzen steht in [START-HIER.txt](ForeverFlip/START-HIER.txt).
 
