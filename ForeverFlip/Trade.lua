@@ -23,6 +23,7 @@ function F.expirePending()
     local p=pending
     pending=nil post=nil offered=nil
     if p.kind=="confirm" and F.open and AH.CancelSell then pcall(AH.CancelSell) end
+    if F.streaming then F.stop("Keine Bestätigung · Scan beendet.") end
     blocked="Antwort fehlt. Bitte Inventar, AH und Handelsbuch prüfen."
     say(blocked)
   end
@@ -139,15 +140,25 @@ local function action(tab)
     return {kind="wait",msg="Warte auf Bestätigung …",name=pending.name}
   end
   if blocked then return {kind="reset",msg="Hinweis schließen",hint=blocked} end
-  if F.running then return {kind="wait",msg="Preise werden geprüft …"} end
+  if F.running then
+    -- While other keys are checked, only a fully verified, current quote
+    -- may be bought. All other actions wait for the scan to finish.
+    local r=F.results[F.selected]
+    if not F.streaming or tab~="deals" or F.mail or not F.open or not r or not r.deal or
+      r.pending or r.stale or not r.auctionID or r.dismissed or F.held(F.selected)
+      or GetServerTime()-r.time>=25 or GetServerTime()-r.item.seen>300 then
+      return {kind="wait",msg="Preise werden geprüft …"}
+    end
+  end
   if F.mail then
     return inbox() or {kind="wait",msg="Keine eindeutige Flip-Post",hint="Bei Bedarf direkt im Briefkasten abholen."}
   end
   if not F.open then return {kind="wait",msg="Auktionshaus öffnen"} end
   if tab~="deals" then return {kind="back",msg="Zum Handel"} end
-  if post and tracked(post.o) and post.o.state=="delivery" and clock()-post.at<30 then return post end
-  local o,guid=bagOrder()
-  if o and not F.deferSell then
+  if not F.running and post and tracked(post.o) and post.o.state=="delivery" and clock()-post.at<30 then return post end
+  local o,guid
+  if not F.running and not F.deferSell then o,guid=bagOrder() end
+  if o then
     return {kind="prepare",o=o,id=o.id,guid=guid,name=o.name,
       msg=o.guid and "Verkauf prüfen" or "Beutelstück zuordnen und prüfen",
       hint=not o.guid and "Nur bestätigen, wenn dies dein manuell abgeholtes Stück ist." or nil}
@@ -185,7 +196,9 @@ function F.offer(tab)
   elseif a.kind=="pickup" then label="Gegenstand abholen"
   elseif a.kind=="expired" then label="Zurücknehmen · Verlust "..money(a.dep)
   elseif a.kind=="collect" then label="Erlös abholen · netto "..money(a.price) end
-  return label,a,a.kind~="wait" and clock()>=readyAt
+  local available=a.kind~="wait" and clock()>=readyAt
+  if F.streaming and a.kind=="buy" and not AH.IsThrottledMessageSystemReady() then available=false end
+  return label,a,available
 end
 local function begin(a)
   a.market=F.market
@@ -203,6 +216,7 @@ local function execute(tab)
   elseif a.kind=="refresh" then F.start(a.id)
   elseif a.kind=="prepare" then a.o.guid=a.guid post=nil F.start(a.id,a.o)
   elseif a.kind=="buy" then
+    F.yieldForBuy()
     if not AH.IsThrottledMessageSystemReady() then F.status="AH beschäftigt." return end
     if not matchingAuction(a.r) then
       a.r.stale=true F.status="Angebot geändert · erneut prüfen."
@@ -244,6 +258,7 @@ function F.press(tab)
   local ok,err=pcall(execute,tab)
   if not ok then
     pending=nil post=nil offered=nil
+    if F.streaming then F.stop("Scan beendet.") end
     blocked="Aktion unklar · bitte vor erneutem Versuch prüfen." F.say(tostring(err))
   end
   F.draw()

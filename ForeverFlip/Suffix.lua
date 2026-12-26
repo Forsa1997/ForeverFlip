@@ -83,10 +83,10 @@ local function baseline(list,v,same)
   table.sort(values)
   return values[math.ceil(#values/2)],#values
 end
-function F.estimate(scan,v,now)
+function F.estimate(scan,v,now,neighbors)
   if not v.seed then return end
   local base,n=baseline(scan.bases[v.key.itemID],v,true)
-  local near,count=baseline(scan.slots[v.slotGroup],v,false)
+  local near,count=baseline(neighbors,v,false)
   local source="Grunditem"
   if not base and count>=3 then base,n,source=near,count,"Vergleichsgruppe" end
   if not base or base<=0 then return end

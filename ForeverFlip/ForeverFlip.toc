@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ForeverFlip
 ## Notes: Grüne Ausrüstung mit Namenszusätzen finden, vergleichen und aus eigenen Verkäufen lernen
-## Version: 1.6.0
+## Version: 1.7.0
 ## SavedVariables: ForeverFlipDB
 
 Market.lua

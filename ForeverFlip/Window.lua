@@ -126,7 +126,7 @@ local function listData()
       return tostring(a)<tostring(b)
     end)
   else
-    for id,r in pairs(F.results) do if r.deal and not r.dismissed and not F.held(id) then data[#data+1]=id end end
+    for id,r in pairs(F.results) do if r.deal and not r.pending and not r.dismissed and not F.held(id) then data[#data+1]=id end end
     local scores={}
     local now,free=GetServerTime(),F.funds()
     for _,id in ipairs(data) do
@@ -208,7 +208,7 @@ function F.draw()
   local start=(F.page-1)*perpage
   local selected=false
   for i=1,perpage do if data[start+i] and data[start+i]==F.selected then selected=true end end
-  if not selected and not F.running then F.selected=data[start+1] end
+  if not selected and (not F.running or F.streaming) then F.selected=data[start+1] end
   for i,b in ipairs(rows) do
     local id=data[start+i]
     b.id=id b:SetShown(id~=nil)
@@ -285,7 +285,9 @@ function F.draw()
   elseif action.kind=="pickup" then b="Gekauft für "..fmt(action.o.cost).."   ·   Danach zum Auktionshaus."
   elseif action.kind=="expired" then b="Abgelaufen · Gegenstand abholen und die verlorene Kaution buchen."
   elseif action.kind=="collect" then b="Eingang "..fmt(action.money).." inkl. erstatteter Kaution. Bei Eingang automatisch buchen."
-  elseif action.kind=="wait" and F.running then a=F.status b="Der Scan löst keine Käufe aus." end
+  elseif action.kind=="wait" and F.running and not F.busy() then
+    a=F.status b="Der Scan löst keine Käufe aus."
+  end
   if action.hint then b=action.hint end
   local showFit=(action.kind=="buy" or action.kind=="refresh") and r and r.item
   audience:SetText(showFit and F.fitLabel(r.item) or "")
@@ -294,7 +296,7 @@ function F.draw()
   primary:SetEnabled(not not (enabled and not formData and not exportMarket))
   primary.action=action.kind
   local sale=action.kind=="post" or action.kind=="prepare"
-  skip:SetShown(not review() and not F.mail and not F.busy() and not F.running and (sale or (r and r.deal)) and true or false)
+  skip:SetShown(not review() and not F.mail and not F.busy() and (not F.running or F.streaming) and (sale or (r and r.deal)) and true or false)
   skip:SetText(sale and "Später" or "Überspringen")
   run:SetShown(not review() and not F.mail and not F.busy())
   run:SetText(F.running and "Stopp" or "Neuer Scan")
@@ -358,7 +360,7 @@ function F.build()
   local header=CreateFrame("Frame",nil,view)
   header:SetSize(712,24) header:SetPoint("TOPLEFT",16,-92)
   head=cols(header,6,"GameFontNormalSmall")
-  empty=label(view,36,165,672,"GameFontHighlight","CENTER")
+  empty=label(view,36,149,672,"GameFontHighlight","CENTER")
   for i=1,perpage do
     local b=CreateFrame("Button",nil,view)
     rows[i]=b b:SetSize(712,40) b:SetPoint("TOPLEFT",16,-118-(i-1)*41)
@@ -383,6 +385,9 @@ function F.build()
   explain=label(view,26,414,690,"GameFontHighlightSmall","CENTER")
   primary=button(view,192,442,360,"Grüne Ausrüstung scannen",function() F.press(tab) end,true)
   F.primary=primary
+  primary:HookScript("OnEnter",function()
+    if primary.action=="buy" then F.yieldForBuy() end
+  end)
   skip=button(view,24,447,147,"Überspringen",function()
     if primary.action=="post" or primary.action=="prepare" then F.deferSell=true F.forgetPost()
     elseif F.results[F.selected] then F.results[F.selected].dismissed=true end

@@ -122,6 +122,61 @@ local function tick(dt) now=now+(dt or 1.1) frames[1].scripts.OnUpdate() end
 local cmd=SlashCmdList.FOREVERFLIP
 fire("ADDON_LOADED","ForeverFlip") fire("PLAYER_LOGIN")
 eq(F.cfg.capital,1000000) eq(F.cfg.budget,100000) eq(F.funds(),1000000)
+if arg and arg[1]=="benchmark" then
+-- Simulate paginated responses with a stable latency and a fixed frame clock.
+local n,pageSize,latency=6000,100,0.12
+local requested,first,completed,scrolls,mode=nil,nil,nil,0,nil
+local infoCalls=0
+function C_Item.GetItemInfo(id)
+  infoCalls=infoCalls+1
+  local index=math.floor((id-10000)/2)
+  local sub=(index%4)+1
+  local slot=math.floor(index/4)%12
+  local level=math.floor(index/48)%50+10
+  return "Test"..id,nil,2,level,level-5,nil,nil,1,"INVTYPE_SLOT"..slot,nil,800,4,sub
+end
+function AH.GetItemKeyInfo(k)
+  local suffix=({" des Schattenzorns"," des Affen"," des Bären"," des Ritters"})[(math.floor((k.itemID-10000)/2)%4)+1]
+  return {quality=2,itemName="Test"..k.itemID..suffix}
+end
+for i=0,n-1 do
+  local id=10000+i
+  local k=AH.MakeItemKey(id,math.floor(i/96)%50+10,100+i)
+  local cost=(i%2==0 and math.floor(i/2)%250<3) and 11000+i or 65000+i
+  browse[i+1]={itemKey=k,minPrice=cost,totalQuantity=1}
+  items[id]={{itemKey=k,auctionID=100000+id,quantity=1,buyoutAmount=cost}}
+end
+local function request(kind)
+  assert(ready and not requested)
+  requested,mode,ready=now+latency,kind,false
+end
+function AH.SendBrowseQuery(q) request("browse") end
+function AH.RequestMoreBrowseResults() request("browse") end
+function AH.SendSearchQuery(k) queries[#queries+1]=k request("detail") end
+fire("AUCTION_HOUSE_SHOW")
+cmd("scan")
+for i=1,30000 do
+  if requested and now+0.000001>=requested then
+    ready,requested=true,nil
+    if mode=="browse" then
+      scrolls=scrolls+1
+      full=scrolls*pageSize>=n
+      fire(scrolls==1 and "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    else fire("ITEM_SEARCH_RESULTS_UPDATED",queries[#queries]) end
+  end
+  tick(1/60)
+  if not first and F.primary.action=="buy" and F.primary.enabled then first=now end
+  if not F.running and not completed then completed=now end
+  if completed and first then break end
+end
+local ids={}
+for id,r in pairs(F.results) do if r.deal and not r.pending then ids[#ids+1]=id..":"..r.deal.cost..":"..r.deal.target..":"..r.deal.net end end
+table.sort(ids)
+print("rows",n,"pages",scrolls,"item-info calls",infoCalls,"checks",#queries,"hits",F.diag.hits,"finished",completed,"first clickable",first)
+assert(#ids==30 and #queries==30 and scrolls==60 and infoCalls==6000)
+assert(first and completed and first<completed and completed<25)
+return table.concat(ids,",")
+end
 for i=1,6 do
   local k=AH.MakeItemKey(i,42+i,700+i)
   browse[i]={itemKey=k,minPrice=i==1 and 20000 or (i==6 and 1000 or 60000+i),containsOwnerItem=i==5}
@@ -450,7 +505,7 @@ function C_Item.GetItemInfo(k)
 end
 fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") tick() tick(1.7)
 check(F.running) check(F.status:find("Lade"))
-unloaded=false tick(1.2) tick() fire("ITEM_SEARCH_RESULTS_UPDATED",key)
+unloaded=false tick(1.2) tick() tick() fire("ITEM_SEARCH_RESULTS_UPDATED",key)
 eq(F.diag.gear,2) eq(F.diag.missing,0) eq(F.diag.hits,1)
 eq(F.results[gid].item.model,"Attribut")
 eq(F.primary.action,"buy")
@@ -674,6 +729,88 @@ do
   AH.GetItemKeyInfo,C_Item.GetItemInfo,C_TooltipInfo,AH.GetItemKeySampleLink=oldAH,oldInfo,oldTooltip,oldLink
   fire("AUCTION_HOUSE_CLOSED")
   F.market=saved F.results={}
+end
+
+-- Real-time flow: never buy a browse estimate, wait for the throttle,
+-- allow the first fully verified offer while later queries are still queued.
+do
+  local original,oldBuy=F.market,AH.PlaceBid
+  tick(61) fire("AUCTION_HOUSE_SHOW")
+  F.market={orders={},ledger={},history={}}
+  browse={}
+  local codes={}
+  for i=1,4 do
+    local k=AH.MakeItemKey(3000+i,i*10,301+i)
+    local peer=AH.MakeItemKey(4000+i,i*10,401+i)
+    local price=10000+i*500
+    codes[i]=F.keyID(k)
+    browse[#browse+1]={itemKey=k,minPrice=price}
+    browse[#browse+1]={itemKey=peer,minPrice=80000}
+    items[k.itemID]={{itemKey=k,auctionID=5000+i,quantity=1,buyoutAmount=price}}
+  end
+  local paid=0
+  function AH.PlaceBid(id,price)
+    eq(id,5001) eq(price,10500) paid=paid+1
+  end
+  local start=now
+  cmd("scan") tick(0.06)
+  full=false fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+  local page=more
+  ready=false tick(0.1) eq(more,page)
+  ready=true tick(0.01) eq(more,page+1)
+  full=true fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+  tick(0.01) tick(0.01)
+  check(F.results[codes[1]].pending)
+  eq(F.primary.action,"wait") eq(paid,0)
+  local sent=#queries
+  ready=false tick(0.3) eq(#queries,sent)
+  ready=true tick(0.01) eq(#queries,sent+1)
+  eq(queries[#queries].itemID,3001)
+  fire("ITEM_SEARCH_RESULTS_UPDATED",queries[#queries])
+  check(F.running and F.streaming) eq(F.primary.action,"buy")
+  check(not F.primary.enabled)
+  F.primary.scripts.OnEnter(F.primary)
+  tick(0.72) check(F.primary.enabled) eq(#queries,sent+1)
+  F.primary.scripts.OnClick(F.primary)
+  eq(paid,1) check(F.busy())
+  tick(2) eq(#queries,sent+1)
+  fire("AUCTION_HOUSE_PURCHASE_COMPLETED",5001)
+  eq(F.purchased,1) check(F.running)
+  tick(0.02) eq(#queries,sent+2)
+  fire("ITEM_SEARCH_RESULTS_UPDATED",queries[#queries])
+  eq(F.selected,codes[2]) eq(F.primary.action,"buy")
+  click("Stopp") check(not F.running and not F.streaming)
+  eq(F.results[codes[1]],nil) check(F.results[codes[2]].deal)
+  eq(F.results[codes[3]],nil) eq(F.results[codes[4]],nil)
+  eq(F.diag.pages,2) check(F.diag.first and F.diag.first<1)
+  eq(F.diag.finished,now) check(F.diagnosis()[1]:find("Erster Treffer"))
+  local verifiedItem=F.results[codes[2]].item
+  local timing=F.diagnosis()[1]
+  tick(5) eq(F.diagnosis()[1],timing)
+  -- A new scan must not wait seven seconds for every unresponsive item.
+  cmd("scan") tick(0.1) fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+  tick(0.02) tick(0.02) tick(0.25)
+  tick(7.2) tick(0.25) tick(7.2)
+  check(not F.running) check(F.status:find("antwortet nicht"))
+  for _,r in pairs(F.results) do check(r.failed and not r.deal) end
+  eq(paid,1)
+  -- The rolling limiter also covers price refreshes across scan boundaries.
+  tick(61)
+  local id=codes[2]
+  local used=#queries
+  local k=items[3002][1].itemKey
+  F.results[id]={item=verifiedItem}
+  for i=1,90 do
+    F.start(id)
+    tick(0.22) eq(#queries,used+i)
+    fire("ITEM_SEARCH_RESULTS_UPDATED",k)
+  end
+  F.start(id) tick(0.22)
+  eq(#queries,used+90) check(F.status:find("AH%-Limit"))
+  tick(41) eq(#queries,used+91) fire("ITEM_SEARCH_RESULTS_UPDATED",k)
+  check(not F.running) eq(paid,1)
+  AH.PlaceBid=oldBuy
+  fire("AUCTION_HOUSE_CLOSED") F.market=original F.results={}
 end
 
 print("PASS",checks,"checks")

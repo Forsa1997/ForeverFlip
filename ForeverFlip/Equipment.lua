@@ -10,10 +10,11 @@ end
 local function identify(row)
   local k=row.itemKey
   if not k or row.containsAccountItem or row.containsOwnerItem or not row.minPrice or row.minPrice<=0 then return nil,"skip" end
+  -- Request uncached base data even when key information is not ready yet.
+  local base,baseLink,quality,ilvl,req,_,_,_,slot,_,vendor,class,sub=C_Item.GetItemInfo(k.itemID)
   local info=AH.GetItemKeyInfo(k,false)
   if not info or not info.itemName or not info.quality then return nil,"missing" end
   if info.isCommodity or info.quality~=2 then return nil,"skip" end
-  local base,baseLink,quality,ilvl,req,_,_,_,slot,_,vendor,class,sub=C_Item.GetItemInfo(k.itemID)
   if not base or not vendor or not class or not sub then return nil,"missing" end
   if quality~=2 or (class~=2 and class~=4) or not slot or slot=="" then return nil,"skip" end
   local link=AH.GetItemKeySampleLink and AH.GetItemKeySampleLink(k)
@@ -67,14 +68,32 @@ function F.collect(scan,row)
   scan.bases=scan.bases or {}
   scan.slots=scan.slots or {}
   append(scan.bases,v.key.itemID,v)
-  append(scan.slots,v.slotGroup,v)
-  append(scan.groups,v.group,v)
+  -- Store each item once. An exact window can be reused by all suffixes
+  -- sharing a slot and level. Keep the four-level comparison rule intact.
+  local bucket=scan.slots[v.slotGroup] or {}
+  scan.slots[v.slotGroup]=bucket
+  append(bucket,v.level,v)
+  bucket.windows=nil
   return "ok"
 end
-local function proposal(v,cost,ceiling)
+local function nearby(scan,v)
+  local bucket=scan.slots[v.slotGroup]
+  bucket.windows=bucket.windows or {}
+  local rows=bucket.windows[v.level]
+  if not rows then
+    rows={}
+    for level=v.level-4,v.level+4 do
+      local group=bucket[level]
+      if group then for _,entry in ipairs(group) do rows[#rows+1]=entry end end
+    end
+    bucket.windows[v.level]=rows
+  end
+  return rows
+end
+local function proposal(v,cost,ceiling,free)
   if not ceiling or cost<=0 or cost>floor(F.cfg.budget*0.5) then return end
   local dep=max(100,ceil(v.vendor*(F.neutral and 1 or 0.20)))
-  if cost+2*dep>F.funds() then return nil,"funds" end
+  if cost+2*dep>(free or F.funds()) then return nil,"funds" end
   local tick=(AH.SupportsCopperValues and not AH.SupportsCopperValues()) and 100 or 1
   local target=floor((ceiling-tick)*(v.discount or 85)/(100*tick))*tick
   local fee=ceil(target*F.cut/100)
@@ -103,8 +122,9 @@ local function matches(v)
     and v.req>=(F.cfg.fromLevel or 0) and v.req<=(F.cfg.toLevel or 60)
 end
 local function compare(scan,v,now)
-  local byID,prices,damage={},{},{}
-  for _,other in ipairs(scan.slots[v.slotGroup]) do
+  local byID,count,lowest,damage={},0,nil,{}
+  local neighbors=nearby(scan,v)
+  for _,other in ipairs(neighbors) do
     local id=other.key.itemID
     local similar=other.group==v.group or (v.profile and v.profile==other.profile)
     if v.wand and v.dps and other.dps and id~=v.key.itemID and math.abs(other.req-v.req)<=2
@@ -113,56 +133,63 @@ local function compare(scan,v,now)
       local price=other.price
       if v.points and other.points then price=floor(price*min(1,v.points/other.points)) end
       if v.wand and v.dps and other.dps then price=floor(price*min(1,v.dps/other.dps)) end
-      byID[id]=min(byID[id] or math.huge,price)
+      if not byID[id] then count=count+1 byID[id]=true end
+      lowest=min(lowest or math.huge,price)
     end
   end
-  for _,p in pairs(byID) do prices[#prices+1]=p end
-  table.sort(prices)
   local sample={}
   for _,dps in pairs(damage) do sample[#sample+1]=dps end
   if #sample>=2 then
     table.sort(sample)
     v.dpsRef=(sample[ceil(#sample/2)]+sample[floor(#sample/2)+1])/2
   end
-  v.peers=#prices
+  v.peers=count
   v.normal=ordinaryPrice(scan,v)
   v.soldMedian,v.soldCount,v.quick,v.waiting=F.greenReference(v,now)
   v.fast=v.soldCount>=3 and v.quick*3>=v.soldCount*2
   v.slow=v.waiting>0 or (v.soldCount>=3 and v.quick*3<v.soldCount)
   F.classFit(v)
   v.anchor,v.model,v.discount=nil,nil,85
-  if #prices>=3 or v.soldMedian then
-    v.anchor=min(prices[1] or math.huge,v.soldMedian or math.huge)
+  if count>=3 or v.soldMedian then
+    v.anchor=min(lowest or math.huge,v.soldMedian or math.huge)
     v.model=v.soldMedian and "Verkäufe" or "Markt"
-    F.estimate(scan,v,now) -- save the baseline even when direct evidence wins
+    F.estimate(scan,v,now,neighbors) -- save the baseline even when direct evidence wins
   else
-    local estimate=F.estimate(scan,v,now)
+    local estimate=F.estimate(scan,v,now,neighbors)
     if estimate then
-      v.anchor=min(estimate,prices[1] or math.huge)
+      v.anchor=min(estimate,lowest or math.huge)
       v.model="Faktor"
       v.discount=(v.basisN==1 and 70 or 80)
-    elseif prices[1] and v.profile and (not v.seed or v.seed>1) then
-      v.anchor=prices[1]
+    elseif lowest and v.profile and (not v.seed or v.seed>1) then
+      v.anchor=lowest
       v.model="Attribut"
-      v.discount=#prices==1 and 70 or 80
-    elseif (v.profile or v.wand) and not prices[1] and (v.total or 0)>1 and (not v.seed or v.seed>1) then
+      v.discount=count==1 and 70 or 80
+    elseif (v.profile or v.wand) and not lowest and (v.total or 0)>1 and (not v.seed or v.seed>1) then
       v.model="Identisch"
       v.discount=70
       return nil,"probe"
     else return nil,"noRef" end
   end
-  return proposal(v,v.price,v.anchor)
+  return proposal(v,v.price,v.anchor,scan.free)
 end
 function F.special(v,d)
   return v and v.normal and d and d.cost*100<=v.normal*120 and d.ask*100>=v.normal*150
 end
-function F.shortlist(scan)
-  local list,probes,now={},{},GetServerTime()
-  local z=scan.diag or {}
-  z.unsuitable,z.wands=0,0
-  z.gear,z.profiles,z.over,z.filters,z.noRef,z.margin,z.funds=0,0,0,0,0,0,0
-  z.details,z.failed,z.hits,z.rejected,z.candidates=0,0,0,0,0
-  for id,v in pairs(scan.byID) do
+function F.shortlist(scan,checkpoint)
+  if not scan.rank then
+    local z=scan.diag or {}
+    z.unsuitable,z.wands=0,0
+    z.gear,z.profiles,z.over,z.filters,z.noRef,z.margin,z.funds=0,0,0,0,0,0,0
+    z.details,z.failed,z.hits,z.rejected,z.candidates=0,0,0,0,0
+    scan.free=F.funds()
+    scan.rank={list={},probes={},time=GetServerTime(),diag=z}
+  end
+  local work=scan.rank
+  local list,probes,now,z=work.list,work.probes,work.time,work.diag
+  while true do
+    local id,v=next(scan.byID,work.cursor)
+    if not id then break end
+    work.cursor=id
     z.gear=z.gear+1
     if v.wand then z.wands=z.wands+1 end
     if v.profile then z.profiles=z.profiles+1 end
@@ -177,7 +204,9 @@ function F.shortlist(scan)
       elseif why=="probe" then probes[#probes+1]=id
       else z[why]=z[why]+1 end
     end
+    if checkpoint and checkpoint() then return nil end
   end
+  scan.free=nil scan.rank=nil
   for _,id in ipairs(probes) do list[#list+1]=id end
   z.candidates=#list
   local priority,profit={},{}

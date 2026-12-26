@@ -1,4 +1,4 @@
-ForeverFlip 1.6.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.7.0   |   WoW: Forever 1.60.1   |   Deutsche Beta
 ==============================================================
 
 Grüne Ausrüstung mit Zusatz sowie grüne Zauberstäbe. Der rote Knopf unten
@@ -23,9 +23,11 @@ Dein erster Flip
    Der Markt wird anhand der Zone geschätzt. Falls nötig oben umstellen.
    Neutral bedeutet 15 %. Die Märkte werden getrennt geführt.
 
-2. „Grüne Ausrüstung scannen“ klicken und den Scan abwarten. Die Liste
-   zeigt nur Treffer, die Filter und Preisregeln erfüllen. Bis zu 30
-   passende Varianten werden im Anschluss einzeln geprüft. Die Übersicht
+2. „Grüne Ausrüstung scannen“ klicken. Sobald der erste Sofortkauf
+   geprüft ist und der rote Knopf aktiv wird, kannst du kaufen oder
+   überspringen. Die restlichen Prüfungen laufen im Hintergrund weiter.
+   „Stopp“ behält die geprüften Angebote. Bis zu 30 passende Varianten
+   werden einzeln geprüft. Die Übersicht
    kann bei wenig Angebot oder strengen Filtern leer bleiben. Während
    des Scans keine andere AH-Suche ausführen. Beim ersten Test erst die
    Preise einer Zeile mit der normalen AH-Ansicht vergleichen.
@@ -71,8 +73,22 @@ Dein erster Flip
    erkannten abgelaufenen Auktion bucht es beim Abholen den Kautionsverlust
    und ermöglicht eine neue Prüfung im AH.
 
-Wenn der Scan leer bleibt
--------------------------
+Wenn der Scan dauert oder leer bleibt
+-------------------------------------
+
+/ff diagnose zeigt für den letzten Scan die Gesamtzeit, die Anzahl
+der AH-Seiten und die Dauer der einzelnen Schritte. Die erste Phase
+wartet auf das Auktionshaus, die zweite lädt und vergleicht Gegenstände,
+die dritte prüft einzelne Sofortkäufe. „Erster Treffer“ zeigt, wann der
+erste Kaufkandidat bestätigt wurde. Beim Wechsel des Angebots bleibt
+der Knopf kurz gesperrt. Während du einen Kauf bestätigst, haben deine
+Aktionen Vorrang. Die Zeit dafür ist in der Gesamtdauer enthalten.
+
+Während der Einzelprüfung wird der Knopf nur für vollständig geprüfte
+Treffer aktiv. Ein veraltetes Angebot muss vor dem Kauf neu geprüft
+werden. Warte dafür das Scanende ab oder drücke „Stopp“. Nach zwei
+aufeinanderfolgenden Zeitüberschreitungen endet die Einzelprüfung
+vorzeitig. Bei „AH-Limit“ wartet das Addon auf freie Abfragen.
 
 Bei null Treffern steht die Aufschlüsselung im Fenster. /ff diagnose gibt
 sie im Chat aus. AH-Zeilen zählt die Listeneinträge des Auktionshauses,

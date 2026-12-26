@@ -2,6 +2,47 @@ local addon, F = ...
 local AH=C_AuctionHouse
 local frame=CreateFrame("Frame")
 local job, lastSend, nextTick = nil,-100,0
+local nextPaint=0
+local searches={}
+local retries={0.2,0.6,1.5}
+-- Only one price request in flight. Leave headroom under 100 searches
+-- per rolling minute even across stops, repeated scans and market switches.
+local function ready(now,search)
+  if now-lastSend<(search and 0.20 or 0.05) then return false end
+  if not AH.IsThrottledMessageSystemReady() then return false end
+  if search then
+    while searches[1] and searches[1]<=now-60 do table.remove(searches,1) end
+    if #searches>=90 then
+      local resume=searches[1]+60
+      job.deadline=math.max(job.deadline,resume+8)
+      F.status=("AH-Limit · weiter in %d s"):format(math.ceil(resume-now))
+      return false
+    end
+    searches[#searches+1]=now
+  end
+  lastSend=now
+  return true
+end
+-- Yield between batches, even on clients without the profiling timer.
+local function budget()
+  local started=debugprofilestop and debugprofilestop()
+  local count=0
+  return function()
+    count=count+1
+    return count>=180 or (started and count%8==0 and debugprofilestop()-started>=3)
+  end
+end
+local function timing(z)
+  local now=z.finished or GetTime()
+  local b=z.browsed or now
+  local p=z.priced or now
+  local first=z.first and (" · Erster Treffer %.1f s"):format(z.first) or ""
+  return ("%.1f s · %d Seiten in %.1f s · Vergleich %.1f s · Prüfung %.1f s"):format(
+    now-z.started,z.pages,b-z.started,p-b,now-p)..first
+end
+local function paint(now)
+  if now>=nextPaint then nextPaint=now+0.12 F.draw() end
+end
 F.results={}
 F.status="Öffne das Auktionshaus."
 F.running=false
@@ -44,6 +85,12 @@ local function selectMarket(neutral)
   F.selected=nil
 end
 local function stop(msg)
+  if job and job.diag then
+    job.diag.finished=GetTime()
+    -- Never publish partial estimates after a cancelled batch.
+    for id,r in pairs(F.results) do if r.pending then F.results[id]=nil end end
+  end
+  F.streaming=false
   F.status=msg
   job=nil
   F.running=false
@@ -62,6 +109,7 @@ function F.diagnosis()
   local z=F.diag
   if not z then return {"Noch kein Scan in diesem Markt."} end
   return {
+    timing(z),
     ("AH-Zeilen %d   ·   Daten fehlen %d   ·   Ohne Zusatz %d   ·   Sonstige %d"):format(z.rows,z.missing,z.plain,z.skip),
     ("Varianten %d   ·   Profile %d   ·   Nur Nummer %d   ·   Über Limit %d"):format(z.gear or 0,z.profiles or 0,z.numeric,z.over or 0),
     ("Zauberstäbe %d   ·   Unpassende Klasse / Werte %d"):format(z.wands or 0,z.unsuitable or 0),
@@ -84,12 +132,16 @@ local function advance(r)
     end
   end
   if r.failed then job.failed=job.failed+1 end
+  if job.diag and r.deal then
+    F.streaming=true
+    job.diag.first=job.diag.first or (GetTime()-job.diag.started)
+  end
   job.i=job.i+1
   if job.i>#job.list then
     local msg=("Fertig · %d geprüft · %d übersprungen"):format(#job.list-job.failed,job.failed)
     if job.diag then
       local z=job.diag
-      msg=("%d Treffer · %d Varianten · %d geprüft · /ff diagnose"):format(z.hits,z.gear,z.details)
+      msg=("%d Treffer · %d geprüft in %.1f s · /ff diagnose"):format(z.hits,z.details,GetTime()-z.started)
     elseif #job.list==1 then msg=r.deal and "Preis aktualisiert" or r.why end
     local nextBuy=job.nextBuy
     stop(msg)
@@ -111,7 +163,8 @@ function F.gear()
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
   F.results={} F.selected=nil F.page=1
   F.clearBuys()
-  F.diag={rows=0,skip=0,missing=0,plain=0,numeric=0}
+  nextTick=0 nextPaint=0
+  F.diag={started=GetTime(),pages=0,rows=0,skip=0,missing=0,plain=0,numeric=0}
   job={diag=F.diag,retry={},pass=0,browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
   F.running=true F.status= "Suche nach grüner Ausrüstung …" F.draw()
 end
@@ -128,48 +181,57 @@ local function browseReceive()
     return
   end
   job.diag.rows=#job.rows
-  job.pos=1 job.phase="load" job.deadline=GetTime()+120
+  job.diag.browsed=GetTime()
+  job.pos=1 job.phase="collect" job.deadline=GetTime()+120
 end
 local function browsePump(now)
-  if job.phase=="load" or job.phase=="collect" then
+  if job.phase=="collect" then
     if now<(job.delay or 0) then return end
-    for i=job.pos,math.min(#job.rows,job.pos+199) do
-      local row=job.rows[i]
-      if job.phase=="load" then
-        if row.itemKey then C_Item.GetItemInfo(row.itemKey.itemID) end
-      else
-        local why=F.collect(job,row)
-        if why=="missing" and job.pass<3 then
-          job.retry[#job.retry+1]=row
-        elseif why=="ok" then
-          if job.byID[F.keyID(row.itemKey)].suffix:sub(1,1)=="#" then job.diag.numeric=job.diag.numeric+1 end
-        else job.diag[why]=job.diag[why]+1 end
+    local checkpoint=budget()
+    while job.pos<=#job.rows do
+      local row=job.rows[job.pos]
+      job.pos=job.pos+1
+      local why=F.collect(job,row)
+      if why=="missing" and job.pass<#retries then
+        job.retry[#job.retry+1]=row
+      elseif why=="ok" then
+        if job.byID[F.keyID(row.itemKey)].suffix:sub(1,1)=="#" then job.diag.numeric=job.diag.numeric+1 end
+      else job.diag[why]=job.diag[why]+1 end
+      if checkpoint() then
+        F.status=("Lese Gegenstände · %d/%d"):format(job.pos-1,#job.rows)
+        return
       end
     end
-    job.pos=job.pos+200
-    if job.pos>#job.rows then
-      if job.phase=="load" then
-        job.phase="collect" job.pos=1 job.delay=now+1.5
-        F.status="Vergleiche "..#job.rows.." Varianten …" F.draw()
-      elseif #job.retry>0 then
-        job.rows,job.retry,job.pos=job.retry,{},1
-        job.pass=job.pass+1 job.delay=now+job.pass
-        F.status=("Lade %d Gegenstände nach · %d/3"):format(#job.rows,job.pass) F.draw()
-      else
-        local list=F.shortlist(job)
-        if #list==0 then stop("0 Treffer · "..job.diag.gear.." Varianten · /ff diagnose") return end
-        job={diag=job.diag,list=list,byID=job.byID,phase="send",i=1,pages=0,failed=0,deadline=now+16}
-        F.status="Prüfe Sofortkäufe …" F.draw()
-      end
+    if #job.retry>0 then
+      job.rows,job.retry,job.pos=job.retry,{},1
+      job.pass=job.pass+1 job.delay=now+retries[job.pass]
+      F.status=("Lade %d Gegenstände nach · %d/3"):format(#job.rows,job.pass)
+      return
     end
+    job.phase="rank" job.rows=nil
+    F.status="Vergleiche Preise …"
     return
   end
-  if job.phase=="wait" or now-lastSend<1 then return end
-  if not AH.IsThrottledMessageSystemReady() then return end
+  if job.phase=="rank" then
+    local list=F.shortlist(job,budget())
+    if not list then
+      F.status=("Vergleiche Preise · %d Varianten"):format(job.diag.gear)
+      return
+    end
+    job.diag.priced=now
+    if #list==0 then stop("0 Treffer · "..job.diag.gear.." Varianten · /ff diagnose") return end
+    local candidates={}
+    for _,id in ipairs(list) do candidates[id]=job.byID[id] end
+    job={diag=job.diag,list=list,byID=candidates,phase="send",i=1,pages=0,failed=0,deadline=now+16}
+    F.status="Prüfe Sofortkäufe …"
+    return
+  end
+  if job.phase=="wait" or not ready(now,false) then return end
   local more=job.phase=="more"
-  job.phase="wait" job.deadline=now+15 lastSend=now
+  job.phase="wait" job.deadline=now+15
   job.pages=job.pages+1
-  F.status="Grüne Ausrüstung".." · Seite "..job.pages F.draw()
+  job.diag.pages=job.diag.pages+1
+  F.status=("Grüne Ausrüstung · Seite %d · %.1f s"):format(job.pages,now-job.diag.started)
   if more then
     if job.pages>250 then stop("Zu viele Seiten · Suche eingrenzen.") return end
     if AH.RequestMoreBrowseResults() then browseReceive() end
@@ -196,6 +258,7 @@ local function gearReceive(key)
   end
   if job.browse or job.phase~="wait" then return end
   if id~=job.list[job.i] then return end
+  job.timeouts=0
   if not AH.HasFullItemSearchResults(key) then
     if job.pages>=30 then skip("Zu viele Seiten") else job.phase="more" end
     return
@@ -212,6 +275,7 @@ function F.start(id,sale,nextBuy)
   if F.busy() or job or not F.open or InCombatLockdown() then return end
   local item=sale or (F.results[id] and F.results[id].item)
   if not item then return end
+  nextTick=0
   if not sale then F.results[id].stale=true end
   job={nextBuy=nextBuy,list={id},byID={[id]=item},sale=sale,i=1,phase="send",deadline=GetTime()+16,pages=0,failed=0}
   F.running=true
@@ -225,20 +289,38 @@ local function pump(now)
     if now>job.deadline then stop("Ausrüstung · Zeitüberschreitung") else browsePump(now) end
     return
   end
-  if now>job.deadline then skip("Zeitüberschreitung") return end
-  if job.phase=="wait" or now-lastSend<1 then return end
-  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then return end
+  if F.busy() then
+    job.deadline=math.max(job.deadline,now+7)
+    return
+  end
+  if now>job.deadline then
+    if job.diag and job.timeouts and job.timeouts>=1 then
+      stop("AH antwortet nicht · vorhandene Treffer bleiben erhalten.")
+    else
+      job.timeouts=(job.timeouts or 0)+1
+      skip("Zeitüberschreitung")
+    end
+    return
+  end
+  if job.phase=="wait" or now<(job.hold or 0) then return end
+  if job.diag and F.streaming and F.primary and F.primary.action=="buy"
+    and F.primary.IsMouseOver and F.primary:IsMouseOver() and job.focus~=F.selected then
+    job.focus=F.selected
+    F.yieldForBuy()
+    return
+  end
+  if not ready(now,job.phase~="more") then return end
   local id=job.list[job.i]
   local item=job.byID and job.byID[id]
   local more=job.phase=="more"
   job.phase,job.deadline="wait",now+7
-  lastSend=now
-  F.status=("%d/%d · %s"):format(job.i,#job.list,item and item.name or F.name(id))
+  if job.diag then
+    F.status=("%d Treffer · Prüfe %d/%d · %.1f s"):format(job.diag.hits,job.i,#job.list,now-job.diag.started)
+  else F.status=("%d/%d · %s"):format(job.i,#job.list,item and item.name or F.name(id)) end
   if more then
     job.pages=job.pages+1
     F.status=F.status.." · Seite "..(job.pages+1)
   end
-  F.draw()
   if more then
     if AH.RequestMoreItemSearchResults(item.key) then gearReceive(item.key) end
   else
@@ -248,15 +330,19 @@ local function pump(now)
   end
 end
 
+function F.yieldForBuy()
+  if job and F.streaming then job.hold=GetTime()+1.25 end
+end
 frame:SetScript("OnUpdate",function()
   if not F.ready then return end
   local now=GetTime()
   if now<nextTick then return end
-  nextTick=now+(job and 0.15 or 0.8)
+  nextTick=now+(job and 0 or (F.window:IsShown() and 0.20 or 0.8))
   F.expirePending()
   if job then
     local ok,err=pcall(pump,now)
-    if not ok then stop("AH-Fehler · siehe Chat") F.say(tostring(err)) end
+    if not ok then stop("AH-Fehler · siehe Chat") F.say(tostring(err))
+    elseif job then paint(now) end
   elseif F.window:IsShown() then F.draw() end
 end)
 local events={"ADDON_LOADED","PLAYER_LOGIN","AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED",

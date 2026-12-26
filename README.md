@@ -1,6 +1,6 @@
 # ForeverFlip
 
-**Beta 1.6.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
+**Beta 1.7.0 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
@@ -10,6 +10,14 @@ Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klic
 2. Aus dem entpackten Repository nur den inneren Ordner `ForeverFlip` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren. Die Datei `ForeverFlip.toc` muss direkt im Ordner `AddOns\ForeverFlip\` liegen.
 3. Bei einem Update den alten Addon-Ordner ersetzen und den WTF-Ordner beibehalten. Die bisherigen Buchungen bleiben erhalten.
 4. WoW starten, das Addon in der Charakterauswahl aktivieren und das Auktionshaus öffnen. Mit `/ff` oder `/foreverflip` lässt sich das Fenster ein- und ausblenden.
+
+## Schneller zum ersten Kauf
+
+Ab Version 1.7 erscheinen bestätigte Treffer schon während der Einzelprüfungen. Du kannst direkt mit dem roten Knopf kaufen oder überspringen. **Stopp** beendet die restlichen Abfragen und behält die bereits geprüften Treffer. Der Scan kauft selbst nichts.
+
+ForeverFlip lädt die AH-Seiten nacheinander, sobald das Spiel weitere Anfragen erlaubt. Es wartet nur auf fehlende Gegenstandsdaten. Die Auswertung läuft in kleinen Schritten über mehrere Bilder. Das Addon sendet höchstens 90 eigene Einzelabfragen pro gleitender Minute. Bei zwei aufeinanderfolgenden Zeitüberschreitungen in der Einzelprüfung endet der Scan vorzeitig.
+
+Mit `/ff diagnose` siehst du die Zeiten für das Laden der AH-Seiten, die Auswertung und die Einzelprüfungen. „Erster Treffer“ misst die Zeit bis zur ersten geprüften Kaufgelegenheit. Die kurze Klicksperre nach einem Angebotswechsel kommt noch dazu.
 
 ## Welche Klassen kommen als Käufer infrage?
 
@@ -59,4 +67,4 @@ Eindeutig bestätigte Käufe und abgeholte Erlöse werden im Handelsbuch erfasst
 
 ## Entwicklung
 
-Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.
+Der Ordner `ForeverFlip` enthält den vollständigen Quellcode. Die Tests laufen aus dem Stammverzeichnis mit `lua5.1 ForeverFlip/Tests/test.lua`. Sie simulieren die WoW-Schnittstelle, den Scan, die Bestätigungen, die Post und die Buchhaltung. Der Befehl `lua5.1 ForeverFlip/Tests/test.lua benchmark` simuliert 6.000 Einträge, 100 pro Seite, bei 60 Bildern pro Sekunde und 120 ms Antwortzeit je Anfrage. Der Test misst die simulierte Wartezeit. Im Spiel hängen die Zeiten von Marktgröße, Cache, Framerate und Serverauslastung ab. Ein Test im Live-Client steht noch aus. Bitte bei Fehlerberichten keine Accountdaten, gespeicherten Handelsbücher oder Namen anderer Spieler veröffentlichen.
