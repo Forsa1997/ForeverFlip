@@ -2,6 +2,10 @@ local _,F=...
 local AH=C_AuctionHouse
 local pending,post,blocked,offered,readyAt,lastClick
 local manualMail,reconcileManual
+local lateBuys={}
+local function validTarget(t)
+  return type(t)=="number" and t>=100 and t==math.floor(t)
+end
 local function clock() return GetTime() end
 local function say(msg) F.status=msg F.say(msg) end
 local function owner() return UnitGUID("player") end
@@ -96,6 +100,9 @@ local function bagItem(o,index,beforePickup)
   if not found then return nil,why or "Nicht im Beutel · Post prüfen" end
   if not guid or guid=="" then return nil,"Stückkennung wird geladen" end
   if o.state~="listed" and o.guid and o.guid~=guid then return nil,"Andere Stückkennung" end
+  for _,other in pairs(F.market.orders or {}) do
+    if other~=o and other.guid==guid then return nil,"Stück bereits einem Kauf zugeordnet" end
+  end
   return found,guid,where,weak,actualLink
 end
 -- Recover pre-1.8 ledger entries only when the exact original planned
@@ -107,58 +114,110 @@ function F.savedTarget(id)
     local e=F.market.journal[i]
     if e.id==id and e.kind~="fee" then
       if e.kind=="buy" and e.qty==1 and e.oldQty==0 and e.afterQty==1
-        and e.target and type(e.target)=="number" and e.target>=100 and e.target==math.floor(e.target)
+        and validTarget(e.target)
         and e.amount==p.cost then return e.target,e end
       return
     end
   end
 end
+-- Repair a missing plan only from the last open, single-unit purchase.
+-- Never use a fresh market quote or a previous cycle's sale price.
+local function plan(o)
+  if validTarget(o.target) then return o.target end
+  if not tracked(o) then return end
+  local t=F.savedTarget(o.id)
+  if t then o.target=t end
+  return t
+end
 local function recoverOrder(id)
   if type(id)~="string" then return end
   local target,e=F.savedTarget(id)
   local item,level,suffix=id:match("^(%d+):(%d+):(%-?%d+)$")
-  if not target or not item or not e.name or e.name==id or not owner() then return end
+  if not target or not item or not owner() then return end
+  local name=e.name
+  if not name or name==id then name=F.market.names and F.market.names[id] end
+  if not name or name==id then return end
+  if e.owner and e.owner~=owner() then return end
   local k={itemID=tonumber(item),itemLevel=tonumber(level),itemSuffix=tonumber(suffix),battlePetSpeciesID=0}
-  return {id=id,key=k,name=e.name,checkName=k.itemSuffix==0,owner=owner(),cost=e.amount,
+  return {id=id,key=k,name=name,checkName=k.itemSuffix==0,owner=owner(),cost=e.amount,
     target=target,state="delivery",estimate=e.deposit or 0,recovered=true}
 end
-local postponed={}
+local postponed,focus={},nil
 function F.resetSales()
-  postponed={} F.salesOnly=false F.deferSell=false post=nil offered=nil
+  postponed={} focus=nil F.salePage=1 F.salesOnly=false F.deferSell=false post=nil offered=nil
+end
+function F.pickSale(id)
+  if F.running or F.busy() or not F.open or F.mail then return end
+  focus=id postponed[id]=nil post=nil offered=nil
+  F.salesOnly=true F.deferSell=false F.salePage=1
+  F.status="Auswahl geändert · Verkauf prüfen"
+  F.draw()
 end
 function F.later(id)
+  focus=nil F.salePage=1
   if id then postponed[id]=true end
   post=nil offered=nil
 end
+-- Show extra bag gear only as a diagnostic. It never becomes an order.
+-- Suppress the base ID if an existing purchase already explains it.
+local function addUntracked(overview,index)
+  if not index then return end
+  local known={}
+  for _,row in ipairs(overview) do
+    local id=tonumber((tostring(row.id):match("^%d+")))
+    if id then known[id]=true end
+  end
+  for id,slots in pairs(index) do
+    if not known[id] then
+      for _,entry in ipairs(slots) do
+        local x=entry.x
+        if x.quality==2 and not x.isBound and x.stackCount==1 then
+          local base,_,_,_,_,_,_,_,slot,_,_,class=C_Item.GetItemInfo(id)
+          if (class==2 or class==4) and slot and slot~="" then
+            local name=(x.hyperlink and x.hyperlink:match("%[(.-)%]")) or x.itemName or base
+            overview[#overview+1]={id=id.."@"..entry.bag..":"..entry.slot,name=name or ("Item "..id),
+              cost="-",price="-",rank=4,msg="Im Beutel · kein offener Kauf in diesem Markt"}
+          end
+        end
+      end
+    end
+  end
+end
 local function inspect(all)
   local index,first,firstGuid,firstSlot,reason
-  local lines,ids={},{}
+  local lines,ids,overview={},{},{}
   for id in pairs(F.market.orders) do ids[#ids+1]=id end
-  table.sort(ids)
-  local function add(o,msg)
-    if all then
-      local line=o.name.." ["..o.id.."] · "..msg
-      if o==first then table.insert(lines,1,line) else lines[#lines+1]=line end
-    end
+  table.sort(ids,function(a,b) return tostring(a)<tostring(b) end)
+  local function add(o,msg,canSelect)
+    if not all then return end
+    local name=o.name or F.name(o.id)
+    local price=validTarget(o.target) and F.money(o.target) or "fehlt"
+    local row={id=o.id,name=name,price=price,msg=msg,cost=F.money(o.cost),canSelect=canSelect,
+      rank=o.state=="listed" and 3 or 2}
+    overview[#overview+1]=row
   end
   for _,id in ipairs(ids) do
     local o=F.market.orders[id]
-    local msg
+    local msg,canSelect
     if not tracked(o) then
       msg=o.owner~=owner() and "Kauf auf anderem Charakter" or "Handelsbuch prüfen"
+    elseif not plan(o) then
+      msg="Kein eindeutiger Planpreis im Journal"
+      reason=reason or ((o.name or F.name(id)).." · "..msg)
     elseif o.state=="listed" then msg="Bereits eingestellt · AH oder Post prüfen"
     elseif o.state=="delivery" then
       index=index or bags()
       local loc,guid,where=bagItem(o,index)
+      canSelect=loc~=nil
       if postponed[id] then msg="Zurückgestellt · oben Verkaufen wählen"
       elseif loc then
-        msg=(o.guid and "Im Beutel · Planpreis " or "Zuordnung bestätigen · Planpreis ")..F.money(o.target)
-        if not first then first,firstGuid,firstSlot=o,guid,where end
-        if not all then return first,firstGuid,firstSlot end
+        msg=o.guid and "Im Beutel" or "Im Beutel · Zuordnung bestätigen"
+        if not first or id==focus then first,firstGuid,firstSlot=o,guid,where end
+        if not all and (not focus or focus==id) then return first,firstGuid,firstSlot end
       else msg=guid end
       reason=reason or (o.name.." · "..msg)
     else msg="Unbekannter Auftragsstatus" end
-    add(o,msg)
+    add(o,msg,canSelect)
   end
   local legacy={}
   for id,p in pairs(F.market.ledger) do
@@ -167,21 +226,22 @@ local function inspect(all)
   table.sort(legacy,function(a,b) return tostring(a)<tostring(b) end)
   for _,id in ipairs(legacy) do
     local o=recoverOrder(id)
-    local msg
+    local msg,canSelect
     if o then
       index=index or bags()
       local loc,guid,where=bagItem(o,index)
+      canSelect=loc~=nil
       if postponed[id] then msg="Zurückgestellt"
       elseif loc then
-        msg="Alter Kauf · Planpreis "..F.money(o.target).." · Zuordnung bestätigen"
-        if not first then first,firstGuid,firstSlot=o,guid,where end
-        if not all then return first,firstGuid,firstSlot end
+        msg="Alter Kauf · Zuordnung bestätigen"
+        if not first or id==focus then first,firstGuid,firstSlot=o,guid,where end
+        if not all and (not focus or focus==id) then return first,firstGuid,firstSlot end
       else msg="Alter Kauf · "..tostring(guid) end
     else
       msg="Buchung ohne eindeutigen Planpreis · nicht automatisch einstellbar"
     end
     reason=reason or (F.name(id).." · "..msg)
-    if all then lines[#lines+1]=F.name(id).." · "..msg end
+    add(o or {id=id,name=F.name(id),cost=F.market.ledger[id].cost},msg,canSelect)
   end
   if not first and not reason then
     for name,m in pairs(ForeverFlipDB.markets) do
@@ -200,14 +260,31 @@ local function inspect(all)
     reason=o.owner~=owner() and "Kauf auf anderem Charakter" or
       (o.state=="listed" and "Bereits eingestellt · AH oder Post prüfen" or "Handelsbuch prüfen")
   end
-  return first,firstGuid,firstSlot,reason,lines
+  if all then
+    if F.salesOnly then addUntracked(overview,index or bags()) end
+    for _,row in ipairs(overview) do if first and first.id==row.id then row.rank=1 end end
+    table.sort(overview,function(a,b)
+      if a.rank~=b.rank then return a.rank<b.rank end
+      return tostring(a.id)<tostring(b.id)
+    end)
+    for _,row in ipairs(overview) do
+      lines[#lines+1]=row.name.." ["..row.id.."] · Planpreis "..row.price.." · "..row.msg
+    end
+  end
+  return first,firstGuid,firstSlot,reason,lines,overview
+end
+function F.hasSale()
+  if F.deferSell or pending or blocked then return false end
+  local ok,o=pcall(inspect,false)
+  return ok and o~=nil
 end
 function F.saleInfo()
-  local ok,result,_,_,reason,lines=pcall(inspect,true)
+  local ok,result,_,_,reason,lines,overview=pcall(inspect,true)
   if not ok then return {"Verkauf · "..F.marketName,"Beutelprüfung fehlgeschlagen · "..tostring(result)} end
   table.insert(lines,1,"Verkauf · "..F.marketName..(F.deferSell and " · pausiert, oben Verkaufen wählen" or ""))
-  if #lines==1 then lines[2]=reason or "Kein offener Kauf · Handelsbuch und Markt prüfen" end
-  return lines
+  if #lines==1 then lines[2]=reason or "Kein offener Kauf · Handelsbuch und Markt prüfen"
+  elseif reason and reason:find("Offener Kauf in ",1,true)==1 then lines[#lines+1]=reason end
+  return lines,overview
 end
 local function finishPickup(a)
   local loc,guid=bagItem(a.o)
@@ -218,6 +295,10 @@ local function finishPickup(a)
   say("Im Beutel · im AH den Verkauf prüfen.")
 end
 function F.expirePending()
+  for id,a in pairs(lateBuys) do
+    local p=a.market.ledger[a.id]
+    if a.expires<clock() or a.market.orders[a.id] or (p and p.qty>0) then lateBuys[id]=nil end
+  end
   if reconcileManual then pcall(reconcileManual) end
   if pending and (pending.kind=="pickup" or pending.kind=="expired") and clock()>=(pending.retryAt or 0) then
     pending.retryAt=clock()+0.25
@@ -225,10 +306,18 @@ function F.expirePending()
   end
   if pending and pending.untilTime<clock() then
     local p=pending
+    if p.kind=="buy" then
+      -- A timeout is not a rejected purchase. Retain the exact receipt
+      -- context briefly, without resending the bid or adding a booking.
+      p.expires=clock()+120
+      p.results=nil
+      lateBuys[p.auction]=p
+    end
     pending=nil post=nil offered=nil
     if p.kind=="confirm" and F.open and AH.CancelSell then pcall(AH.CancelSell) end
     if F.streaming then F.stop("Keine Bestätigung · Scan beendet.") end
     blocked="Antwort fehlt. Bitte Inventar, AH und Handelsbuch prüfen."
+    if p.kind=="buy" then p.timeoutMessage=blocked end
     say(blocked)
   end
 end
@@ -321,7 +410,7 @@ local function rememberManualMail()
   if not unique then return end -- inbox may not yet be populated
   local present,counts={},{}
   for _,a in ipairs(raw) do
-    if a.kind=="pickup" then
+    if a.kind=="pickup" or a.kind=="expired" then
       present[a.id]=true counts[a.id]=(counts[a.id] or 0)+1
     end
   end
@@ -329,8 +418,9 @@ local function rememberManualMail()
     if n>1 then manualMail.ambiguous[id]=true end
   end
   for _,a in ipairs(unique) do
-    if a.kind=="pickup" and not manualMail.ambiguous[a.id] then
-      if a.verifiedInvoice then manualMail.claims[a.id]={order=a.o,link=a.link} end
+    local expired=a.kind=="expired" and type(a.dep)=="number" and a.dep>=0
+    if (expired or a.verifiedInvoice) and not manualMail.ambiguous[a.id] then
+      manualMail.claims[a.id]={order=a.o,link=a.link,expired=expired,deposit=a.dep,posted=a.o.posted}
     end
   end
   manualMail.present=present
@@ -361,19 +451,29 @@ reconcileManual=function(force)
   local index,accepted
   for id,claim in pairs(m.claims) do
     local o=claim.order
-    if o.guid or o.state~="delivery" or not tracked(o) then
+    local eligible=claim.expired and o.state=="listed" and o.posted==claim.posted and o.deposit==claim.deposit
+      or not claim.expired and not o.guid and o.state=="delivery"
+    if not eligible or not tracked(o) then
       m.claims[id]=nil
     elseif not m.present[id] and not m.ambiguous[id] and not m.unknown[o.key.itemID] then
       index=index or bags()
       if index then
         local loc,guid,_,weak,link=bagItem(o,index)
         local exactLink=mailLinkID(link)
-        if loc and not m.before[guid] and (not weak or (exactLink and exactLink==mailLinkID(claim.link))) then
+        local sameLink=exactLink and exactLink==mailLinkID(claim.link)
+        if loc and not m.before[guid] and (sameLink or (not weak and not claim.expired)) then
           -- A GUID can belong to exactly one order. Name-only evidence
           -- from a missing/reordered mail attachment is never sufficient.
           local already=false
           for _,other in pairs(F.market.orders) do if other~=o and other.guid==guid then already=true break end end
           if not already then
+            if claim.expired then
+              if claim.deposit>0 then
+                local booked=F.record(m.market,id,0,claim.deposit,"fee")
+                if not booked then return end
+              end
+              o.state="delivery"
+            end
             o.guid=guid m.before[guid]=true m.claims[id]=nil
             accepted=(accepted or 0)+1
           end
@@ -441,6 +541,7 @@ local function action(tab)
   if r.pending or r.stale or not r.auctionID or GetServerTime()-r.time>=25 then
     return {kind="refresh",msg="Kaufpreis prüfen",id=v.id,name=v.name}
   end
+  if lateBuys[r.auctionID] then return {kind="wait",msg="Kauf unklar · bitte Post prüfen"} end
   return {kind="buy",r=r,auction=r.auctionID,id=v.id,name=v.name,price=d.cost,target=d.target}
 end
 local function token(a)
@@ -467,7 +568,11 @@ function F.offer(tab)
   elseif a.kind=="expired" then label="Zurücknehmen · Verlust "..money(a.dep)
   elseif a.kind=="collect" then label="Erlös abholen · netto "..money(a.price) end
   local available=a.kind~="wait" and clock()>=readyAt
-  if F.streaming and a.kind=="buy" and not AH.IsThrottledMessageSystemReady() then available=false end
+  if (a.kind=="buy" or a.kind=="post" or a.kind=="confirm") and not AH.IsThrottledMessageSystemReady() then
+    available=false
+    a.hint="AH beschäftigt · bitte warten"
+  end
+  if lastClick and clock()-lastClick<0.7 then available=false end
   return label,a,available
 end
 local function begin(a)
@@ -482,7 +587,9 @@ local function execute(tab)
   lastClick=clock()
   if a.kind=="reset" then blocked=nil post=nil F.results={} F.selected=nil F.clearBuys()
   elseif a.kind=="back" then F.showDeals()
-  elseif a.kind=="scan" then F.gear()
+  elseif a.kind=="scan" then
+    if F.salesOnly then F.deferSell=true end
+    F.gear()
   elseif a.kind=="refresh" then F.start(a.id)
   elseif a.kind=="recover" then
     -- User confirms that this exact, unique bag item is the old purchase.
@@ -495,6 +602,7 @@ local function execute(tab)
   elseif a.kind=="buy" then
     F.yieldForBuy()
     if not AH.IsThrottledMessageSystemReady() then F.status="AH beschäftigt." return end
+    if lateBuys[a.auction] then F.status="Kauf noch unklar · bitte Post prüfen." return end
     if not matchingAuction(a.r) then
       a.r.stale=true F.status="Angebot geändert · erneut prüfen."
       if F.purchased>0 then F.start(a.id,nil,true) end
@@ -543,6 +651,7 @@ function F.press(tab)
 end
 function F.tradeEvent(ev,arg)
   if ev=="MAIL_SHOW" then
+    for _,o in pairs(F.market.orders) do plan(o) end
     F.autoPaused=true F.mail=true F.results={} F.showDeals() F.status="Briefkasten · nur eigene Flips"
     pcall(beginManualMail)
     F.window:Show() F.draw() return true
@@ -558,12 +667,22 @@ function F.tradeEvent(ev,arg)
   end
   local a=pending
   if ev=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
+    local late=lateBuys[arg]
+    if late then
+      lateBuys[arg]=nil
+      local p=late.market.ledger[late.id]
+      if late.expires<clock() or late.market.orders[late.id] or (p and p.qty>0) then return true end
+      if not pending and F.market==late.market and blocked==late.timeoutMessage then blocked=nil end
+      a=late
+    end
     if a and a.kind=="buy" and arg==a.auction then
       local m,v=a.market,a.r.item
-      pending=nil
+      if pending==a then pending=nil end
       m.names=m.names or {} m.names[a.id]=a.name
       local gain,err=F.record(m,a.id,1,a.price,false,a.quote)
       if not gain then blocked=err else
+        m.journal[#m.journal].name=a.name
+        m.journal[#m.journal].owner=a.owner
         m.orders[a.id]={id=a.id,key={itemID=v.key.itemID,itemLevel=v.key.itemLevel or 0,
           itemSuffix=v.key.itemSuffix or 0,battlePetSpeciesID=0},checkName=v.checkName,name=a.name,owner=a.owner,
           cost=a.price,target=a.target,estimate=a.r.deal.dep,state="delivery",auction=a.auction}
@@ -590,6 +709,7 @@ function F.tradeEvent(ev,arg)
         blocked="Andere Auktion gemeldet. Bitte im AH prüfen." return true
       end
     end
+    focus=nil F.salePage=1
     a.o.state="listed" a.o.listed=a.price a.o.deposit=a.dep a.o.posted=arg
     F.results={} F.selected=nil say("Auktion erstellt · "..a.name)
   elseif a and a.kind=="collect" and ev=="PLAYER_MONEY" then

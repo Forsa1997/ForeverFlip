@@ -159,7 +159,7 @@ local function skip(reason)
   advance({why=reason,failed=true,item=job.byID and job.byID[id]})
 end
 
-function F.gear()
+function F.gear(automatic)
   if F.busy() then return end
   if job then stop("Scan gestoppt.") return end
   if not F.open or InCombatLockdown() then stop("Auktionshaus außerhalb des Kampfes öffnen.") return end
@@ -169,7 +169,7 @@ function F.gear()
   F.clearBuys()
   nextTick=0 nextPaint=0
   F.diag={started=GetTime(),pages=0,rows=0,skip=0,missing=0,plain=0,numeric=0}
-  job={diag=F.diag,retry={},pass=0,browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
+  job={automatic=automatic==true,diag=F.diag,retry={},pass=0,browse=true,phase="send",deadline=GetTime()+16,pages=0,byID={},groups={},failed=0}
   F.running=true F.status= "Suche nach grüner Ausrüstung …" F.draw()
 end
 local function browseReceive()
@@ -226,7 +226,7 @@ local function browsePump(now)
     if #list==0 then stop("0 Treffer · "..job.diag.gear.." Varianten · /ff diagnose") return end
     local candidates={}
     for _,id in ipairs(list) do candidates[id]=job.byID[id] end
-    job={diag=job.diag,list=list,byID=candidates,phase="send",i=1,pages=0,failed=0,deadline=now+16}
+    job={automatic=job.automatic,diag=job.diag,list=list,byID=candidates,phase="send",i=1,pages=0,failed=0,deadline=now+16}
     F.status="Prüfe Sofortkäufe …"
     return
   end
@@ -281,7 +281,7 @@ function F.start(id,sale,nextBuy)
   local item=sale or (F.results[id] and F.results[id].item)
   if not item then return end
   nextTick=0
-  if not sale then F.results[id].stale=true end
+  if not sale then F.results[id].stale=true elseif F.cfg.easy then F.salesOnly=true end
   job={nextBuy=nextBuy,list={id},byID={[id]=item},sale=sale,i=1,phase="send",deadline=GetTime()+16,pages=0,failed=0}
   F.running=true
   F.status=sale and "Prüfe Verkaufspreis …" or "Prüfe aktuellen Sofortkauf …"
@@ -290,6 +290,16 @@ end
 local function pump(now)
   if not job then return end
   if InCombatLockdown() then stop("Kampf · Scan gestoppt") return end
+  -- A delayed unlock or cache fill must win over the background search.
+  -- A manually requested shopping scan keeps its explicit priority.
+  if job.automatic and now>=(job.checkBagsAt or 0) then
+    job.checkBagsAt=now+0.4
+    if F.hasSale() then
+      F.salesOnly=true
+      stop("Kauf im Beutel · Verkauf prüfen")
+      return
+    end
+  end
   if job.browse then
     if now>job.deadline then stop("Ausrüstung · Zeitüberschreitung") else browsePump(now) end
     return
@@ -349,8 +359,8 @@ frame:SetScript("OnUpdate",function()
     if not ok then stop("AH-Fehler · siehe Chat") F.say(tostring(err))
     elseif job then paint(now) end
   elseif F.window:IsShown() then
-    F.draw()
-    if F.autoStep then F.autoStep(now) end
+    local visibleAction=F.draw()
+    if F.autoStep then F.autoStep(now,visibleAction) end
   end
 end)
 local events={"ADDON_LOADED","PLAYER_LOGIN","AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED",
@@ -382,6 +392,7 @@ frame:SetScript("OnEvent",function(_,ev,arg)
     F.autoPaused=false F.nextAutoAt=GetTime()+0.8 F.autoStartAt=F.nextAutoAt F.nextAutoRefreshAt=0
     selectMarket(guessNeutral())
     F.showDeals()
+    if F.cfg.easy and F.hasSale() then F.salesOnly=true end
     stop("Auktionshaus geöffnet.")
     F.window:Show()
     F.draw()
@@ -389,6 +400,10 @@ frame:SetScript("OnEvent",function(_,ev,arg)
     F.open=false F.autoPaused=true F.closeTrade()
     stop("Auktionshaus geschlossen.")
     F.window:Hide()
+  elseif ev=="BAG_UPDATE_DELAYED" and job and job.automatic then
+    job.checkBagsAt=0
+    F.tradeEvent(ev,arg)
+    return
   elseif F.tradeEvent(ev,arg) then return
   elseif not F.open then return
   elseif ev=="ITEM_SEARCH_RESULTS_UPDATED" or ev=="ITEM_SEARCH_RESULTS_ADDED" then

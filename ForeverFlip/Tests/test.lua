@@ -626,6 +626,39 @@ do
   tick(15) eq(F.primary.action,"reset") eq(F.purchased,1)
   check(not F.held(ids[1]))
   press("reset") eq(F.purchased,0) eq(#requests,9)
+-- Real scan, timeout, delayed exact receipt, manual pickup, same plan after
+-- re-opening the AH and one explicit listing. No second trade on replay.
+  local late=F.market
+  local original=ForeverFlipDB.markets[F.marketName]
+  ForeverFlipDB.markets[F.marketName]=late
+  fire("AUCTION_HOUSE_CLOSED")
+  fire(done,2201) fire(done,2201)
+  eq(#requests,9) eq(late.ledger[ids[1]].qty,1) eq(#late.journal,2)
+  local bought=late.orders[ids[1]]
+  local target=bought.target
+  eq(target,late.journal[2].target) check(target>0)
+  local link="|Hitem:1201:0:0:0:0:0:801:0|h["..bought.name.."]|h"
+  inventory={} mails={{kind="buyer",price=10000,link=link}}
+  fire("MAIL_SHOW")
+  inventory={{itemID=1201,k=keys[1],quality=2,stackCount=1,hyperlink=link,guid="late"}}
+  mails={} fire("MAIL_INBOX_UPDATE") fire("MAIL_CLOSED") eq(bought.guid,"late")
+  bought.target=nil -- test recovery from journal, without a new estimate
+  items[1201]={}
+  fire("AUCTION_HOUSE_SHOW") eq(bought.target,target)
+  press("prepare") tick() fire("ITEM_SEARCH_RESULTS_UPDATED",keys[1])
+  eq(F.primary.action,"post")
+  local oldPost=AH.PostItem
+  local posted={}
+  function AH.PostItem(x,duration,count,bid,price)
+    eq(x.guid,"late") eq(price,target) posted[#posted+1]=price return false
+  end
+  ready=false tick() check(not F.primary.enabled)
+  F.primary.scripts.OnClick(F.primary) eq(#posted,0)
+  ready=true press("post") eq(#posted,1)
+  inventory={} fire("AUCTION_HOUSE_AUCTION_CREATED",3210)
+  eq(bought.state,"listed") eq(bought.listed,target)
+  AH.PostItem=oldPost
+  ForeverFlipDB.markets[F.marketName]=original
   fire("AUCTION_HOUSE_CLOSED")
   F.market=saved
   AH.PlaceBid=originalBuy
@@ -1080,6 +1113,67 @@ do
   fire("MAIL_SHOW") mails={} fire("MAIL_INBOX_UPDATE") fire("MAIL_CLOSED")
   inventory={t} fire("BAG_UPDATE_DELAYED") eq(j.guid,t.guid)
   ForeverFlipDB.markets[F.marketName]=original F.market=original
+end
+
+-- Delayed bag availability during background browse, native expired return,
+-- one fee even if the client repeats events, and a paged sales overview.
+do
+  local saved=ForeverFlipDB.markets[F.marketName]
+  local bank={orders={},ledger={},history={}}
+  ForeverFlipDB.markets[F.marketName]=bank F.market=bank
+  F.cfg.autoScan=true F.cfg.easy=true
+  local function make(n)
+    local k=AH.MakeItemKey(n,43,701)
+    local id=F.keyID(k)
+    local o={key=k,id=id,name="Probe"..n.." des Bären",state="delivery",cost=20000,target=51000,owner=buyer}
+    F.record(bank,id,1,o.cost,false) bank.orders[id]=o
+    return o,{k=k,itemID=n,quality=2,stackCount=1,guid="delayed"..n,
+      hyperlink="|Hitem:"..n..":0:0:0:0:0:701:0|h["..o.name.."]|h"}
+  end
+  local o,x=make(9290)
+  x.isLocked=true inventory={x} mails={}
+  fire("AUCTION_HOUSE_SHOW") tick(1.2) tick(1.2)
+  check(F.running)
+  x.isLocked=false fire("BAG_UPDATE_DELAYED") tick()
+  check(not F.running) eq(F.primary.action,"prepare") eq(F.primary.saleID,o.id)
+  fire("AUCTION_HOUSE_CLOSED")
+  o.guid=x.guid o.state="listed" o.deposit=300 o.posted=3256
+  inventory={} mails={{link=x.hyperlink,subject=AUCTION_EXPIRED_MAIL_SUBJECT:format(o.name)}}
+  fire("MAIL_SHOW") inventory={x} fire("BAG_UPDATE_DELAYED") eq(o.state,"listed")
+  mails={} fire("MAIL_INBOX_UPDATE") fire("BAG_UPDATE_DELAYED") fire("MAIL_INBOX_UPDATE")
+  fire("MAIL_CLOSED") fire("AUCTION_HOUSE_SHOW")
+  eq(o.state,"delivery") eq(F.primary.action,"prepare") eq(bank.ledger[o.id].earned,-300)
+  eq(#bank.journal,2) eq(o.target,51000)
+  fire("AUCTION_HOUSE_CLOSED")
+  F.cfg.autoScan=false
+  for i=1,7 do
+    local a,b=make(9290+i)
+    inventory[#inventory+1]=b
+    if i==4 then a.target=nil end
+    if i==5 then b.isLocked=true end
+  end
+  fire("AUCTION_HOUSE_SHOW") click("Verkaufen")
+  local lines,overview=F.saleInfo()
+  eq(#overview,8) eq(overview[5].price,"fehlt") check(not overview[5].canSelect)
+  eq(overview[6].price,F.money(51000)) check(not overview[6].canSelect)
+  check(lines[7]:find("gesperrt")) check(lines[7]:find("5g"))
+  local _,spare=make(9390)
+  bank.orders["9390:43:701"]=nil bank.ledger["9390:43:701"]=nil
+  table.remove(bank.journal)
+  inventory[#inventory+1]=spare
+  local _,withExtra=F.saleInfo()
+  eq(#withExtra,9) eq(withExtra[9].price,"-") check(not withExtra[9].canSelect)
+  check(withExtra[9].msg:find("kein offener Kauf"))
+  eq(F.primary.saleID,o.id)
+  click(">") eq(F.salePage,2) click("Wählen")
+  eq(F.salePage,1) eq(F.primary.saleID,"9296:43:701") eq(F.primary.action,"prepare")
+  click("Später") eq(F.primary.saleID,o.id)
+  fire("AUCTION_HOUSE_CLOSED")
+  -- A pre-existing item plus a disappeared return is not a new return.
+  o.state="listed" mails={{link=x.hyperlink,subject=AUCTION_EXPIRED_MAIL_SUBJECT:format(o.name)}}
+  fire("MAIL_SHOW") mails={} fire("MAIL_INBOX_UPDATE") fire("MAIL_CLOSED")
+  eq(o.state,"listed") eq(bank.ledger[o.id].earned,-300)
+  inventory={} ForeverFlipDB.markets[F.marketName]=saved F.market=saved
 end
 
 print("PASS",checks,"checks")

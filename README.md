@@ -1,10 +1,20 @@
 # ForeverFlip
 
-**Beta 1.9.1 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
+**Beta 1.9.2 für WoW: Forever, Interface 16001.** Das deutschsprachige Addon sucht nach grüner Ausrüstung mit zufälligem Namenszusatz und nach grünen Zauberstäben. Es schlägt Käufe zum Weiterverkauf im selben Auktionshaus vor.
 
 Der große rote Knopf am unteren Fensterrand zeigt die nächste Aktion. Ein Klick bestätigt genau diese Aktion. Käufe und Auktionen kosten echtes Spielgold. Die Oberfläche verwendet die Vorlagen des WoW-Clients. Das Addon benötigt keine externen Dienste.
 
-## Hotfix 1.9.1: normale Postabholung
+## Version 1.9.2 · Fehlende Stücke oder Preise nach der Abholung
+
+Im Auktionshaus öffnet **Verkaufen** oder `/ff verkaufen` eine Liste mit Einkauf, ursprünglichem Planpreis und Status. Auch im Easy-Modus blätterst du mit den Pfeilen oder dem Mausrad durch jeweils sechs Zeilen. **Wählen** holt ein anderes verfügbares Stück nach vorn. Die rote Taste bestätigt nur die jeweils angezeigte Aktion.
+
+- Die Liste zeigt gespeicherte Preise auch dann, wenn ein Stück noch gesperrt ist oder im Beutel fehlt. Ein fehlender Planpreis wird nur aus der letzten eindeutigen Kaufbuchung des offenen Stücks übernommen. **fehlt** bedeutet, dass dafür kein eindeutiger Preis vorliegt.
+- Zusätzliche ungebundene grüne Waffen und Rüstungsteile ohne passenden Grundgegenstand im offenen Bestand können hier mit **–** erscheinen. Prüfe Charakter, Markt und Handelsbuch. Diese Zeilen geben keinen Verkauf frei. Bei gleichem Grundgegenstand prüfe den Zusatz und den Hinweis am vorhandenen Auftrag.
+- Ein später verfügbarer Kauf hat Vorrang vor dem automatischen Suchlauf. Nach einer Zeitüberschreitung beim Einkauf bleibt die konkrete Auktionsnummer in derselben Spielsitzung noch 120 Sekunden für eine verspätete Bestätigung vorgemerkt. Ein fehlendes Ereignis allein erzeugt keine Buchung.
+- Beim manuellen Abholen einer abgelaufenen Auktion erkennt das Addon die Rückgabe, wenn es den eindeutigen Rückbrief, dessen Verschwinden und das neu hinzugekommene Stück mit identischem Link beobachtet. Dann erfasst es die verlorene Kaution einmal und behält den Planpreis. Bereits früher manuell entnommene Rücksendungen ohne Nachweis bitte im AH kontrollieren.
+- `/ff diagnose` funktioniert auch während der Wartezeit auf eine Bestätigung und zeigt die aktuell laufende Aktion. Bitte vor einem erneuten Versuch die eigenen Auktionen prüfen.
+
+## Normale Postabholung ab Version 1.9.1
 
 Manuelle Abholung im normalen WoW-Briefkasten oder über andere Post-Addons wird beobachtet. Wenn eine eindeutige Auktionsrechnung zu einem bekannten Kauf verschwindet und das passende neue Beutelstück erscheint, wird seine Stückkennung gespeichert. Auch wenn WoW den Namenszusatz im Beutelschlüssel nicht vollständig liefert, kann ein eindeutig übereinstimmender Post- und Beutel-Link die Zuordnung bestätigen. Es wird dabei weder Post entnommen noch Gold ausgegeben.
 

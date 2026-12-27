@@ -27,7 +27,8 @@ end
 local fmt=F.coins
 local perpage=6
 local win,head,view,status,market,run,foot,details,explain,limits,primary,skip,empty,subline
-local rows={}
+local rows,saleRows={},{}
+local saleTable,salePages
 local sellButton, modeButton, settingsButton, controls, pageControls
 local settingsPanel, settingsOpen, autoPrepared
 local audience
@@ -53,11 +54,11 @@ local function changeTab(nextTab)
 end
 -- Only read-only scans and price checks start on their own. Never call
 -- F.press or a protected gold/mail action without a separate user click.
-function F.autoStep(now)
+function F.autoStep(now,a)
   if not F.cfg.autoScan or F.autoPaused or not F.open or F.mail or F.running or F.busy()
     or review() or formData or exportMarket or settingsOpen or not win:IsShown() or InCombatLockdown()
     or now<(F.autoStartAt or 0) then return end
-  local _,a=F.offer(tab)
+  if not a then return end
   if a.kind=="prepare" and a.o.guid and not (autoPrepared and autoPrepared[a.id]) then
     autoPrepared=autoPrepared or {}
     autoPrepared[a.id]=true
@@ -65,13 +66,13 @@ function F.autoStep(now)
     -- pickup still requires the player to confirm the bag association.
     F.start(a.id,a.o)
   elseif a.kind=="scan" and not F.salesOnly and now>=(F.nextAutoAt or 0) then
-    F.gear()
+    F.gear(true)
   elseif a.kind=="refresh" and F.cfg.easy and now>=(F.nextAutoRefreshAt or 0)
     and (not primary.IsMouseOver or not primary:IsMouseOver()) then
     -- A quote expires after 25 seconds. Refresh the selected deal lazily
     -- and let the existing confirmation token protect against changes.
     F.nextAutoRefreshAt=now+30
-    if now>=(F.nextAutoAt or 0) then F.gear() else F.start(a.id) end
+    if now>=(F.nextAutoAt or 0) then F.gear(true) else F.start(a.id) end
   end
 end
 local function valid(r)
@@ -241,6 +242,8 @@ function F.draw()
   if formData and (F.running or F.busy() or F.market~=formData.market or not win:IsShown()) then
     form:Hide() formData=nil
   end
+  saleTable:Hide()
+  salePages=nil
   local easy=F.cfg.easy and not review()
   if easy then F.page=1 end
   for _,control in ipairs(controls or {}) do control:SetShown(not easy and not F.mail) end
@@ -358,13 +361,32 @@ function F.draw()
   primary.saleID=sale and action.id or nil
   sellButton:SetEnabled(F.open and not F.mail and not F.busy() and not formData and not exportMarket or false)
   if selling or (#data==0 and (sale or action.kind=="confirm")) then
-    for i,c in ipairs(head) do c:SetText(i==1 and "Verkauf" or "") end
-    foot:SetText("Beutel")
-    local lines=F.saleInfo()
-    local visible={}
-    for i=2,math.min(7,#lines) do visible[#visible+1]=lines[i] end
-    if #lines>7 then visible[#visible+1]="Alle Einträge mit /ff diagnose" end
-    empty:SetText(table.concat(visible,"\n\n"))
+    for i,c in ipairs(head) do c:SetText("") end
+    local lines,overview=F.saleInfo()
+    if overview and #overview>0 then
+      empty:Hide() saleTable:Show()
+      salePages=math.ceil(#overview/perpage)
+      F.salePage=math.max(1,math.min(F.salePage or 1,salePages))
+      foot:SetText(("%d Stück · %d / %d"):format(#overview,F.salePage,salePages))
+      for _,control in ipairs(pageControls) do control:SetShown(salePages>1) end
+      for i,row in ipairs(saleRows) do
+        local entry=overview[(F.salePage-1)*perpage+i]
+        row:SetShown(entry~=nil)
+        if entry then
+          row.id=entry.id
+          row.nameText:SetText(tint("1eff00",entry.name))
+          row.reason:SetText(entry.msg)
+          row.cost:SetText(entry.cost)
+          row.price:SetText(tint(gold,entry.price))
+          local active=action.id==entry.id
+          row.mark:SetShown(active)
+          row.pick:SetShown(entry.canSelect and not active and not F.running and not F.busy() or false)
+        end
+      end
+    else
+      foot:SetText("Beutel")
+      empty:SetText(lines[2] or "Kein offener Kauf")
+    end
     if not F.running and sale and F.status=="Auktionshaus geöffnet." then status:SetText("Verkauf · Beutelstück gefunden") end
   elseif #data==0 and action.kind=="scan" and action.hint and not shopping then
     empty:SetText(action.hint.."\n\nOben „Verkaufen“ wählen, um alle Käufe zu prüfen.")
@@ -390,6 +412,7 @@ function F.draw()
     subline:SetText(tint(dim,auto.." · Gewinn nach Gebühr und einer verlorenen Kaution."))
   end
   subline:SetShown(not review())
+  return action
 end
 function F.build()
   win=CreateFrame("Frame","ForeverFlipWindow",UIParent,"ButtonFrameTemplate")
@@ -434,7 +457,10 @@ function F.build()
   status=label(view,23,68,493,"GameFontNormal")
   foot=label(view,502,68,143,"GameFontHighlightSmall","RIGHT")
   local function turn(n)
-    F.page=math.max(1,(F.page or 1)+n) F.selected=nil F.draw()
+    if salePages then
+      F.salePage=math.max(1,math.min(salePages,(F.salePage or 1)+n))
+    else F.page=math.max(1,(F.page or 1)+n) F.selected=nil end
+    F.draw()
   end
   pageControls={button(view,658,61,30,"<",function() turn(-1) end),
     button(view,696,61,30,">",function() turn(1) end)}
@@ -470,6 +496,23 @@ function F.build()
     b.subtitle=label(b,45,21,163,"GameFontHighlightSmall")
     b:SetScript("OnClick",selectRow) b:SetScript("OnEnter",tooltip)
     b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+  end
+  saleTable=CreateFrame("Frame",nil,view)
+  saleTable:SetAllPoints() saleTable:Hide()
+  label(saleTable,26,98,315,"GameFontNormalSmall"):SetText("Gegenstand und Status")
+  label(saleTable,370,98,108,"GameFontNormalSmall","RIGHT"):SetText("Einkauf")
+  label(saleTable,485,98,123,"GameFontNormalSmall","RIGHT"):SetText("Planpreis")
+  for i=1,perpage do
+    local row=CreateFrame("Frame",nil,saleTable)
+    saleRows[i]=row
+    row:SetSize(712,40) row:SetPoint("TOPLEFT",16,-118-(i-1)*41)
+    rect(row,0,0,712,40,0.20,0.15,0.08,i%2==1 and 0.62 or 0.22)
+    row.mark=rect(row,0,0,4,40,1,0.8,0.2,1)
+    row.nameText=label(row,10,5,338,"GameFontHighlightSmall")
+    row.reason=label(row,10,22,445,"GameFontDisableSmall")
+    row.cost=label(row,350,5,112,"GameFontHighlightSmall","RIGHT")
+    row.price=label(row,469,5,123,"GameFontHighlightSmall","RIGHT")
+    row.pick=button(row,608,8,96,"Wählen",function() F.pickSale(row.id) end)
   end
   rect(view,16,370,712,64,0.05,0.035,0.02,0.88)
   details=label(view,26,374,690,"GameFontNormalLarge","CENTER")
@@ -696,6 +739,10 @@ SlashCmdList.FOREVERFLIP=function(msg)
   cmd=cmd:lower()
   if cmd=="" then
     win:SetShown(not win:IsShown()) F.draw()
+  elseif cmd=="diagnose" then
+    F.say("1.9.2 · "..tostring(F.status).." · "..tostring(primary:GetText()))
+    for _,line in ipairs(F.saleInfo()) do F.say(line) end
+    for _,line in ipairs(F.diagnosis()) do if line~="" then F.say(line) end end
   elseif F.busy() then F.say("Eine Aktion läuft bereits.")
   elseif cmd=="verkaufen" then sellView()
   elseif cmd=="optionen" then F.openSettings()
@@ -722,9 +769,6 @@ SlashCmdList.FOREVERFLIP=function(msg)
     if F.greens then F.clearBuys() F.results={} F.selected=nil F.page=1 end
     F.status="Filter gespeichert. Grüne Items neu scannen."
     F.say(F.status) F.draw()
-  elseif cmd=="diagnose" then
-    for _,line in ipairs(F.saleInfo()) do F.say(line) end
-    for _,line in ipairs(F.diagnosis()) do if line~="" then F.say(line) end end
   elseif cmd=="export" then
     win:Show() showExport(1)
   elseif cmd=="undo" then

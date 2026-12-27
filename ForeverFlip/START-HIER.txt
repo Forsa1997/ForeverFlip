@@ -1,4 +1,25 @@
-ForeverFlip 1.9.1   |   WoW: Forever 1.60.1   |   Deutsche Beta
+ForeverFlip 1.9.2   |   WoW: Forever 1.60.1   |   Deutsche Beta
+
+NEU IN 1.9.2
+------------
+Öffne nach dem Abholen mit demselben Charakter das passende AH. Wähle
+„Verkaufen“ oder /ff verkaufen. Ein neuer Einkaufsscan ist unnötig.
+
+Mit den Pfeilen oder dem Mausrad blätterst du durch die Verkaufsliste.
+„Wählen“ ändert die Auswahl. Der rote Knopf prüft oder bestätigt die
+angezeigte Aktion. Solange das AH beschäftigt ist, warte auf die Freigabe.
+
+Der Planpreis bleibt auch bei einem gesperrten Stück sichtbar. Fehlt er
+im Auftrag, prüft das Addon die eindeutige offene Kaufbuchung. „fehlt“
+bedeutet, dass sich der ursprüngliche Preis nicht belegen lässt.
+Grüne Ausrüstung ohne offenen Kauf dieses Grundgegenstands kann mit
+Strichen erscheinen. Dafür gibt es keinen geführten Verkauf.
+
+Nach einem Timeout kann eine Kaufbestätigung in derselben Sitzung noch
+120 Sekunden lang eintreffen. Bitte vor einem neuen Kauf die Post prüfen.
+Eindeutig beobachtete manuelle Rücksendungen abgelaufener Auktionen
+werden mit einer verlorenen Kaution wieder zum Verkauf freigegeben.
+Bei fehlenden Stücken zeigt /ff diagnose die Zuordnung und den Status.
 
 HOTFIX 1.9.1
 - Normale manuelle Postabholung wird anhand eindeutiger Auktionsrechnung
